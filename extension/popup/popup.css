@@ -126,17 +126,21 @@ code,
 }
 
 .mark {
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 1px;
   flex: none;
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  color: var(--lime-ink);
-  background: var(--lime);
+  padding: 4px 7px;
+  border-radius: 7px;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: -0.5px;
+  color: #0a0f04;
+  background: #c6ff4a;
 }
 
-.mark svg { width: 19px; height: 19px; }
+.mark .cursor { color: #0d4d43; }
 
 .brand-copy {
   flex: 1;
@@ -152,7 +156,9 @@ code,
 }
 
 .tagline {
-  font-size: 10px;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
   color: var(--faint);
   white-space: nowrap;
   overflow: hidden;
@@ -259,6 +265,28 @@ code,
   font-size: 10px;
   line-height: 1.4;
 }
+
+.teach-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.teach-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 11px;
+}
+
+.teach-copy strong { font-weight: 650; }
+.teach-copy span { color: var(--muted); font-size: 10px; line-height: 1.4; }
 
 .activation-toggle {
   position: relative;

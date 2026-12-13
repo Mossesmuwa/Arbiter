@@ -277,7 +277,7 @@
         onOpenOptions: () => openOptions(),
         onToggleAgent: (enabled) => setAgentMode(enabled),
         onAccessMode: (mode) => setAccessMode(mode),
-        onTeach: () => teachAgent(false),
+        onTeach: () => teachAgent(true),
       },
     });
     (document.body || document.documentElement).appendChild(hud.host);
@@ -2028,30 +2028,34 @@
     }
   }
 
-  async function teachAgent(auto) {
-    if (teaching) return;
+  async function teachAgent(waitLonger) {
+    if (teaching) return { ok: false, error: "Arbiter is already preparing the instructions." };
     const template = String(settings.agentPromptTemplate || "").trim();
     if (!template) {
-      if (hud) hud.toast("The agent prompt is empty. Add it in Arbiter settings.", "warn");
-      return;
+      const error = "The agent prompt is empty. Add it in Arbiter settings.";
+      if (hud) hud.toast(error, "warn");
+      return { ok: false, error };
     }
     if (hud) hud.setTeaching(true);
     teaching = true;
     try {
-      await waitForIdle(auto ? 18000 : 3000);
+      await waitForIdle(waitLonger ? 18000 : 3000);
       const composer = adapter.getComposer();
       if (!composer) {
-        if (hud) hud.toast("Could not find the chat composer on this page.", "error");
-        return;
+        const error = "Could not find the chat composer on this page.";
+        if (hud) hud.toast(error, "error");
+        return { ok: false, error };
       }
       if (adapter.readComposer(composer).trim()) {
-        if (hud) hud.toast("Composer has a draft — send or clear it, then teach again.", "warn");
+        const error = "Composer has a draft — send or clear it, then teach again.";
+        if (hud) hud.toast(error, "warn");
         composer.focus({ preventScroll: true });
-        return;
+        return { ok: false, error };
       }
       if (!adapter.setComposerText(composer, template)) {
-        if (hud) hud.toast("Could not load the agent prompt into the composer.", "error");
-        return;
+        const error = "Could not load the agent prompt into the composer.";
+        if (hud) hud.toast(error, "error");
+        return { ok: false, error };
       }
       await sleep(150);
       adapter.submit(composer);
@@ -2059,15 +2063,28 @@
         await sleep(350);
         if (!adapter.readComposer(composer).trim()) {
           if (hud) hud.toast("Agent prompt sent. The AI can now request commands.", "success");
-          return;
+          return { ok: true };
         }
       }
-      if (hud) hud.toast("Prompt is loaded but not sent — press Send in the chat.", "warn");
+      const error = "Prompt is loaded but not sent — press Send in the chat.";
+      if (hud) hud.toast(error, "warn");
+      return { ok: false, error };
     } finally {
       teaching = false;
       if (hud) hud.setTeaching(false);
     }
   }
+
+  browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (!message || message.type !== "arbiter.teach") return undefined;
+    void teachAgent(true).then(sendResponse, (error) => {
+      sendResponse({
+        ok: false,
+        error: "Could not send the agent prompt: " + String((error && error.message) || error),
+      });
+    });
+    return true;
+  });
 
   /* ------------------------------------------------------------------ */
   /* User actions                                                        */

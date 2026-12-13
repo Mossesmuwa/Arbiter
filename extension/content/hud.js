@@ -81,17 +81,19 @@
     .hdr:active { cursor: grabbing; }
     .brand { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; }
     .mark {
-      display: grid;
-      place-items: center;
+      display: inline-flex;
+      align-items: baseline;
+      gap: 1px;
       font-family: var(--mono);
-      width: 30px;
-      height: 30px;
-      flex: none;
-      color: #1a1209;
-      background: var(--lime);
-      border-radius: 9px;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: -0.5px;
+      color: #0a0f04;
+      background: #c6ff4a;
+      padding: 4px 7px;
+      border-radius: 6px;
     }
-    .mark svg { width: 19px; height: 19px; }
+    .mark .cursor { color: #0d4d43; }
     .titles { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
     .name {
       font-size: 13px;
@@ -634,8 +636,7 @@
       animation: panel-in 180ms ease;
     }
     .pill:hover { border-color: rgba(244, 179, 94, 0.3); }
-    .pill .mark { width: 20px; height: 20px; border-radius: 6px; }
-    .pill .mark svg { width: 13px; height: 13px; }
+    .pill .mark { font-size: 11px; padding: 3px 5px; border-radius: 6px; }
     .pill .label { font-size: 11.5px; font-weight: 650; letter-spacing: 0.2px; }
     .pill .dot { width: 6px; height: 6px; }
     .pill .badge-count { height: 16px; min-width: 16px; font-size: 9px; }
@@ -749,16 +750,15 @@
       background: rgba(255, 255, 255, 0.018);
     }
     .mark {
-      display: grid;
-      place-items: center;
-      width: 25px;
-      height: 25px;
-      flex: none;
-      color: #1a1209;
-      background: var(--lime);
-      border-radius: 7px;
+      display: inline-flex;
+      font-family: var(--mono);
+      font-size: 10px;
+      font-weight: 700;
+      color: #0a0f04;
+      background: #c6ff4a;
+      padding: 2px 5px;
+      border-radius: 5px;
     }
-    .mark svg { width: 16px; height: 16px; }
     .title { font-size: 10.5px; font-weight: 650; letter-spacing: 1px; text-transform: uppercase; color: var(--muted); }
     .spacer { flex: 1; }
     .chip {
@@ -977,7 +977,7 @@
       <section class="panel" role="region" aria-label="Arbiter execution panel">
         <header class="hdr" id="drag">
           <div class="brand">
-            <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5 20.5 6v5.5c0 5.2-3.1 8.6-8.5 10-5.4-1.4-8.5-4.8-8.5-10V6L12 2.5Z"/><path d="M8 11.5h8M12 8.5v6.2"/><circle cx="12" cy="15.5" r="1.3" fill="currentColor" stroke="none"/></svg></span>
+            <span class="mark" aria-hidden="true">&gt;<span class="cursor">_</span></span>
             <div class="titles">
               <span class="name">Arbiter</span>
               <span class="status"><span class="dot" id="statusDot" data-conn="disconnected"></span><span id="statusText" aria-live="polite">Offline</span></span>
@@ -1072,7 +1072,7 @@
       </section>
 
       <button class="pill" id="pill" type="button" hidden aria-label="Open Arbiter panel">
-        <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5 20.5 6v5.5c0 5.2-3.1 8.6-8.5 10-5.4-1.4-8.5-4.8-8.5-10V6L12 2.5Z"/><path d="M8 11.5h8M12 8.5v6.2"/><circle cx="12" cy="15.5" r="1.3" fill="currentColor" stroke="none"/></svg></span>
+        <span class="mark" aria-hidden="true">&gt;_</span>
         <span class="dot" id="pillDot" data-conn="disconnected"></span>
         <span class="label">Arbiter</span>
         <span class="pill-mode" id="pillMode" data-mode="ask" hidden>ASK</span>
@@ -2235,7 +2235,7 @@
 
       wrap.innerHTML = `
         <div class="hdr">
-          <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5 20.5 6v5.5c0 5.2-3.1 8.6-8.5 10-5.4-1.4-8.5-4.8-8.5-10V6L12 2.5Z"/><path d="M8 11.5h8M12 8.5v6.2"/><circle cx="12" cy="15.5" r="1.3" fill="currentColor" stroke="none"/></svg></span>
+          <span class="mark" aria-hidden="true">&gt;_</span>
           <span class="title">Arbiter result</span>
           <span class="spacer"></span>
           ${exitChip}

@@ -38,6 +38,8 @@
     activationTitle: $("activationTitle"),
     activationHint: $("activationHint"),
     activationToggle: $("activationToggle"),
+    teachCard: $("teachCard"),
+    teachBtn: $("teachBtn"),
     connPill: $("connPill"),
     connDot: $("connDot"),
     connText: $("connText"),
@@ -272,6 +274,8 @@
     ui.activationHint.textContent = extensionEnabled
       ? "Enabled on pages you open or reload. Reload open pages to activate it."
       : "Disabled on pages you open or reload. Reload open pages to hide the HUD.";
+    ui.teachCard.hidden = !extensionEnabled;
+    ui.teachBtn.disabled = !extensionEnabled;
   }
 
   function renderPairing(hasState, hasToken, authError, port) {
@@ -686,6 +690,30 @@
     }
   }
 
+  async function teachActiveTab() {
+    if (!extensionEnabled) return;
+    ui.teachBtn.disabled = true;
+    try {
+      const tabs = await api.tabs.query({ active: true, currentWindow: true });
+      const tab = tabs && tabs[0];
+      if (!tab || !Number.isInteger(tab.id)) {
+        toast("No active chat tab was found.", "error");
+        return;
+      }
+      const response = await api.tabs.sendMessage(tab.id, { type: "arbiter.teach" });
+      if (!response || !response.ok) {
+        toast(response && response.error ? response.error : "Could not send instructions to the active chat.", "error");
+        return;
+      }
+      toast("Arbiter instructions sent to the active chat.", "success");
+    } catch (error) {
+      const detail = error && error.message ? error.message : String(error);
+      toast("Could not reach the active chat: " + detail, "error");
+    } finally {
+      ui.teachBtn.disabled = !extensionEnabled;
+    }
+  }
+
   function openSettings() {
     if (api.runtime.openOptionsPage) {
       api.runtime.openOptionsPage().catch(() => {});
@@ -699,6 +727,7 @@
 
   ui.pairForm.addEventListener("submit", (event) => void handlePair(event));
   ui.activationToggle.addEventListener("click", () => void toggleExtension());
+  ui.teachBtn.addEventListener("click", () => void teachActiveTab());
 
   ui.pairReveal.addEventListener("click", () => {
     const show = ui.pairToken.type === "password";
