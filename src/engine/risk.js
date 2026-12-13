@@ -45,6 +45,36 @@ const PATTERNS = [
   { level: 'critical', tag: 'system', re: /\b(?:fsutil)\b[^\n]*(?:deletejournal|setzerodata|usn)\b/i, reason: 'Modifies filesystem internals' },
   { level: 'critical', tag: 'privilege', re: /\b(?:psexec|paexec)\b/i, reason: 'Runs code on another machine or session' },
 
+  // Critical (POSIX): disks, boot, firmware, and whole-system destruction.
+  { level: 'critical', tag: 'disk', re: /\bmkfs(?:\.\w+)?\b|\bwipefs\b/i, reason: 'Creates a filesystem or wipes signatures on a device' },
+  { level: 'critical', tag: 'disk', re: /\b(?:fdisk|sfdisk|cfdisk|gdisk|sgdisk|parted)\b(?![^\n]*\s-l\b)/i, reason: 'Edits disk partitions' },
+  { level: 'critical', tag: 'disk', re: /\bdd\b[^\n]*\bof=\/dev\//i, reason: 'Writes raw data to a device' },
+  { level: 'critical', tag: 'disk', re: />\s*\/dev\/(?:sd|hd|vd|xvd|nvme|mmcblk|disk)/i, reason: 'Writes raw data to a disk device' },
+  { level: 'critical', tag: 'disk', re: /\bshred\b[^\n]*\/dev\//i, reason: 'Destroys data on a device' },
+  { level: 'critical', tag: 'delete', re: /--no-preserve-root\b/i, reason: 'Disables the safeguard against deleting the filesystem root' },
+  {
+    level: 'critical',
+    tag: 'delete',
+    re: new RegExp(
+      '(?:^|[\\s;&|(])rm\\s+(?:[^\\n;&|]*\\s)?(?:-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)\\s+(?:[^\\n;&|]*\\s)?' +
+        '(?:\\/\\*?|~\\/?\\*?|\\$\\{?HOME\\}?\\/?\\*?|"\\$HOME"\\/?\\*?|\\/(?:etc|usr|var|boot|bin|sbin|lib|lib32|lib64|opt|home|root|dev|sys|proc|srv)\\/?\\*?)' +
+        '(?=[\\s"\';&|)]|$)',
+    ),
+    reason: 'Recursively deletes the filesystem root, a home folder, or a system directory',
+  },
+  { level: 'critical', tag: 'system', re: /\b(?:chmod|chown|chgrp)\s+(?:[^\n;&|]*\s)?-[a-zA-Z]*R[a-zA-Z]*\s+(?:[^\n;&|]*\s)?\/(?=\s|$|\*)/, reason: 'Recursively changes ownership or permissions from the filesystem root' },
+  { level: 'critical', tag: 'delete', re: /:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;?\s*:/, reason: 'Fork bomb' },
+  { level: 'critical', tag: 'system', re: /(?:^|[;&|(]\s*|\bsudo\s+(?:-\S+\s+)*)(?:reboot|poweroff|halt)\b|\b(?:init|telinit)\s+[06]\b|\bsystemctl\s+(?:poweroff|reboot|halt|kexec)\b/i, reason: 'Shuts down or restarts the machine' },
+  { level: 'critical', tag: 'security', re: /\b(?:iptables|ip6tables|nft)\b[^\n]*(?:\s-F\b|--flush\b|\bflush\s+ruleset\b)|\bufw\s+(?:disable|reset)\b/i, reason: 'Flushes or disables the firewall' },
+  {
+    level: 'critical',
+    tag: 'download',
+    re: /\b(?:curl|wget|fetch)\b[^\n|]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:ba|z|da|k|fi)?sh\b|\b(?:curl|wget|fetch)\b[^\n|]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:python[0-9.]*|perl|ruby|node|php)\b/i,
+    reason: 'Downloads and executes remote code',
+  },
+  { level: 'critical', tag: 'download', re: /\b(?:ba|z|da|k)?sh\s+-c\s+["']?(?:\$\(|`)\s*(?:curl|wget)\b|\b(?:(?:ba|z|da|k)?sh|source|\.)\s+<\(\s*(?:curl|wget)\b/i, reason: 'Downloads and executes remote code' },
+  { level: 'critical', tag: 'security', re: /(?:>|\btee\b)[^\n]*\/etc\/(?:passwd|shadow|sudoers|ssh\/sshd_config)\b/i, reason: 'Overwrites a core account or SSH configuration file' },
+
   // High: destructive, privileged, or persistent changes.
   { level: 'high', tag: 'delete', re: /\bremove-item\b/i, reason: 'Removes files or folders' },
   { level: 'high', tag: 'delete', re: /\b(?:rm|del|erase|rmdir|rd)(?:\.exe)?\b\s+(?:[^\n]*\s)?(?:\/[a-z]*[fsq]|-r|-f|--recursive|--force)/i, reason: 'Force-deletes files or folders' },
@@ -77,6 +107,19 @@ const PATTERNS = [
   { level: 'high', tag: 'security', re: /\b(?:attrib)\b[^\n]*[+]s\b[^\n]*[+]h\b/i, reason: 'Hides files from normal view' },
   { level: 'high', tag: 'package', re: /\b(?:install-module|install-script)\b/i, reason: 'Installs PowerShell code from a repository' },
   { level: 'high', tag: 'network', re: /\b(?:netsh\s+wlan|netsh\s+interface|new-netipaddress|set-netipaddress)\b/i, reason: 'Changes wireless or IP configuration' },
+
+  // High (POSIX): services, accounts, packages, scheduling, and credentials.
+  { level: 'high', tag: 'service', re: /\bsystemctl\s+(?:stop|disable|mask|restart|reload|enable|start|isolate|daemon-reload)\b|(?:^|[;&|(]\s*|\bsudo\s+)service\s+\S+\s+(?:stop|restart|start|reload)\b/i, reason: 'Changes a system service' },
+  { level: 'high', tag: 'security', re: /(?:^|[;&|(]\s*|\bsudo\s+)(?:useradd|userdel|usermod|groupadd|groupdel|groupmod|adduser|deluser|chpasswd|passwd|visudo|chsh)\b/i, reason: 'Changes user accounts or credentials' },
+  { level: 'high', tag: 'package', re: /\b(?:apt|apt-get|aptitude|dnf|yum|zypper|apk|snap|flatpak)\s+(?:[^\n;&|]*\s)?(?:remove|purge|erase|autoremove|uninstall|del)\b|\bpacman\s+-[a-zA-Z]*R|\bbrew\s+(?:uninstall|remove|rm)\b/i, reason: 'Removes system packages' },
+  { level: 'high', tag: 'process', re: /\b(?:pkill|killall)\b/i, reason: 'Terminates processes' },
+  { level: 'high', tag: 'service', re: /\bcrontab\s+(?:-[a-z]*\s+)*(?:-r|-e|[^\s-][^\n]*)|\b(?:at|batch)\s+(?:-[a-z]\s+\S+\s+)*(?:now|noon|midnight|teatime|tomorrow|\d)/i, reason: 'Changes scheduled jobs' },
+  { level: 'high', tag: 'system', re: /\bmount\s+[^\s|;&]|\b(?:umount|swapoff|swapon|sysctl\s+-w|modprobe|insmod|rmmod|setenforce|chattr|setfacl|losetup|cryptsetup|lvremove|vgremove|pvremove)\b/i, reason: 'Changes kernel, mount, or device state' },
+  { level: 'high', tag: 'system', re: /\b(?:chmod|chown|chgrp)\s+(?:[^\n;&|]*\s)?-[a-zA-Z]*R\b/, reason: 'Recursively changes ownership or permissions' },
+  { level: 'high', tag: 'network', re: /\b(?:iptables|ip6tables|nft|ufw|firewall-cmd)\b|\bip\s+(?:-\S+\s+)*(?:link|addr|address|route|rule|neigh)\s+(?:add|del|delete|set|flush|replace|change)\b/i, reason: 'Changes firewall or network configuration' },
+  { level: 'high', tag: 'code', re: /(?:^|[;&|(]\s*)eval\b/i, reason: 'Executes dynamically generated code' },
+  { level: 'high', tag: 'secret', re: /(?:\.ssh\/(?:id_[a-z0-9]+|identity)|\.aws\/credentials|\.gnupg\b|\/etc\/shadow\b|\.netrc\b|\.git-credentials\b|\.docker\/config\.json|\.kube\/config|\.npmrc\b|\.pypirc\b)/i, reason: 'Touches private keys or stored credentials' },
+  { level: 'medium', tag: 'secret', re: /(?:^|[\s/\\"'])\.env(?:\.[\w-]+)?(?=[\s"';&|]|$)/i, reason: 'Touches a file that commonly holds secrets' },
 
   // High: inline code execution escapes; these can never be auto-approved.
   { level: 'high', tag: 'code', re: /\bnode(?:\.exe)?\s+(?:-e|--eval|-p|--print)\b/i, reason: 'Runs inline Node.js code' },
@@ -185,14 +228,32 @@ function hasWriteFlags(segment) {
     // `hostname -b/-F/--file` sets the name; `-f`/`-s` only display it.
     return has(/(?:^|\s)(?:-b|-F|--file)(?=\s|=|$)/i);
   }
+  if (name === 'uniq') {
+    // `uniq INPUT OUTPUT` writes OUTPUT. Fail closed on two or more operands.
+    const operands = segment.trim().split(/\s+/).slice(1).filter((token) => !token.startsWith('-'));
+    return operands.length >= 2;
+  }
+  if (name === 'git') {
+    // External diff drivers and pagers are arbitrary programs from git config.
+    return has(/(?:^|\s)(?:--ext-diff|--open-files-in-pager|-O)(?=\s|=|$)/);
+  }
+  if (name === 'file') {
+    // `file -C` compiles and writes a magic database.
+    return has(/(?:^|\s)-[a-zA-Z]*C[a-zA-Z]*(?=\s|$)|(?:^|\s)--compile(?=\s|$)/);
+  }
   return false;
 }
+
+// Anything that expands into a nested command runs that command, so a segment
+// that contains one can never be proven read-only from its first word alone.
+const EXPANDS_COMMAND = /\$\(|`|<\(|>\(/;
 
 function isReadOnlySegment(segment) {
   const cleaned = stripAssignment(segment);
   if (!cleaned) return true;
   if (/>/.test(cleaned)) return false;
-  if (/^(?:&\s*|\$\()/.test(cleaned)) return false;
+  if (EXPANDS_COMMAND.test(cleaned)) return false;
+  if (/^&\s*/.test(cleaned)) return false;
   if (/\[[A-Za-z_][\w.]*\]\s*::/.test(cleaned)) return false;
   if (/(?:^|\s)&\s*\S/.test(cleaned)) return false;
   if (hasWriteFlags(cleaned)) return false;

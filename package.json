@@ -32,7 +32,7 @@
     "dev": "node --watch src/index.js",
     "mcp": "node src/mcp/mcp-server.js",
     "runner": "node scripts/arbiter-runner.js",
-    "test": "node --test tests/unit.test.js tests/integration.test.js tests/platform-linux.test.js \"tests/runner-*.test.js\"",
+    "test": "node --test tests/unit.test.js tests/integration.test.js tests/platform-linux.test.js tests/risk-posix.test.js \"tests/runner-*.test.js\"",
     "test:acceptance": "node scripts/acceptance-test.js",
     "build:xpi": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-extension.ps1 -Target firefox",
     "build:chromium": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-extension.ps1 -Target chromium",
