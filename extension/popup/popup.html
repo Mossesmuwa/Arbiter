@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Arbiter</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <span class="mark" aria-hidden="true"><span class="prompt">&gt;</span><span class="cursor">_</span></span>
+        <div class="brand-copy">
+          <h1 class="brand-title">Arbiter</h1>
+          <p class="tagline">Human-approved execution</p>
+        </div>
+        <span class="pill" id="connPill" role="status" aria-live="polite">
+          <span class="dot" id="connDot" data-conn="connecting"></span>
+          <span id="connText">Connecting</span>
+        </span>
+      </header>
+
+      <main class="main" id="main">
+        <section class="card loading-card" id="loadingCard" aria-hidden="true">
+          <div class="skeleton"><span></span><span></span><span></span></div>
+        </section>
+
+        <section class="card pair-card" id="pairCard" aria-labelledby="pairTitle" hidden>
+          <div class="pair-head">
+            <span class="pair-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M10 13a5 5 0 0 0 7.1.1l2-2a5 5 0 0 0-7.1-7.1l-1.2 1.2" />
+                <path d="M14 11a5 5 0 0 0-7.1-.1l-2 2A5 5 0 0 0 12 20l1.2-1.2" />
+              </svg>
+            </span>
+            <div>
+              <h2 id="pairTitle">Pair this browser</h2>
+              <p class="muted">
+                Start Arbiter, open the control panel and click <strong>Pair browser</strong>, or paste the token from
+                <code>%USERPROFILE%\.arbiter\config.json</code>.
+              </p>
+            </div>
+          </div>
+
+          <form id="pairForm" novalidate>
+            <div class="pair-fields">
+              <div class="field">
+                <label class="field-label" for="pairToken">Pairing token</label>
+                <span class="input-row">
+                  <input
+                    id="pairToken"
+                    type="password"
+                    autocomplete="off"
+                    spellcheck="false"
+                    placeholder="Paste token"
+                    aria-describedby="pairHint"
+                  />
+                  <button
+                    class="btn ghost tiny"
+                    id="pairReveal"
+                    type="button"
+                    aria-label="Show pairing token"
+                    aria-pressed="false"
+                  >
+                    Show
+                  </button>
+                </span>
+              </div>
+              <div class="field port-field">
+                <label class="field-label" for="pairPort">Port</label>
+                <input id="pairPort" type="number" min="1" max="65535" step="1" inputmode="numeric" value="17373" />
+              </div>
+            </div>
+            <p class="hint" id="pairHint">
+              Default panel: <span class="mono">http://127.0.0.1:17373/</span>
+            </p>
+            <p class="form-msg" id="pairError" role="alert" hidden></p>
+            <div class="pair-actions">
+              <button class="btn primary" id="pairSubmit" type="submit">Pair</button>
+              <button class="btn ghost" id="pairControl" type="button">Open control panel</button>
+            </div>
+          </form>
+        </section>
+
+        <section class="card offline-card" id="offlineCard" aria-labelledby="offlineTitle" hidden>
+          <div class="offline-head">
+            <span class="dot" id="offlineDot" data-conn="error"></span>
+            <h2 id="offlineTitle">Arbiter is offline</h2>
+          </div>
+          <p class="muted" id="offlineText"></p>
+          <div class="pair-actions">
+            <button class="btn primary tiny" id="retryBtn" type="button">Retry</button>
+            <button class="btn ghost tiny" id="offlineControl" type="button">Open control panel</button>
+          </div>
+        </section>
+
+        <section class="serverline" id="serverLine" hidden>
+          <span class="dot" data-conn="connected"></span>
+          <span class="mono server-text" id="serverText"></span>
+          <span class="spacer"></span>
+          <span class="mono server-port" id="serverPort"></span>
+        </section>
+
+        <section class="stats" id="stats" hidden aria-label="Service activity">
+          <div class="stat">
+            <span class="stat-value" id="statApprovals">0</span>
+            <span class="stat-label">Approvals</span>
+          </div>
+          <div class="stat">
+            <span class="stat-value" id="statRuns">0</span>
+            <span class="stat-label">Running</span>
+          </div>
+          <div class="stat">
+            <span class="stat-value" id="statTerminals">—</span>
+            <span class="stat-label">Terminals</span>
+          </div>
+        </section>
+
+        <section class="notice" id="emergencyNotice" role="alert" hidden>
+          <strong>Emergency stop engaged</strong>
+          <span id="emergencyReason">All execution is blocked until you reset.</span>
+        </section>
+
+        <section class="group" id="approvalGroup" aria-labelledby="approvalTitle" hidden>
+          <div class="group-head">
+            <h2 id="approvalTitle">Needs approval</h2>
+            <span class="count" id="approvalCount">0</span>
+          </div>
+          <p class="sr-only" id="approvalStatus" role="status" aria-live="polite"></p>
+          <div class="stack" id="approvalList"></div>
+          <button class="link" id="approvalMore" type="button" hidden></button>
+        </section>
+
+        <section class="group" id="runGroup" aria-labelledby="runTitle" hidden>
+          <div class="group-head">
+            <h2 id="runTitle">Live runs</h2>
+            <span class="count" id="runCount"></span>
+          </div>
+          <div class="stack" id="runList"></div>
+        </section>
+
+        <section class="empty" id="emptyState" hidden>
+          <span class="empty-mark" aria-hidden="true">&gt;_</span>
+          <p id="emptyText">All clear. Nothing is waiting for approval.</p>
+        </section>
+
+        <div class="emergency-wrap" id="emergencyWrap" hidden>
+          <button class="btn emergency" id="emergencyBtn" type="button">Emergency stop</button>
+        </div>
+      </main>
+
+      <footer class="footbar">
+        <button class="foot-link" id="openControl" type="button">Control panel</button>
+        <span class="foot-sep" aria-hidden="true">·</span>
+        <button class="foot-link" id="openSettings" type="button">Settings</button>
+        <span class="spacer"></span>
+        <span class="version" id="versionText"></span>
+      </footer>
+
+      <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+    </div>
+    <script src="popup.js"></script>
+  </body>
+</html>

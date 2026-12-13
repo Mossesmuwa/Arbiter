@@ -1,0 +1,1781 @@
+"use strict";
+
+/*
+ * Arbiter content orchestrator.
+ *
+ * Responsibilities:
+ *  - keep a long-lived `arbiter-hud` port to the background event page
+ *  - detect tagged ```arbiter blocks in assistant replies (never other fences)
+ *  - send commands one-by-one, wait for real service results, render live output
+ *  - inject a result card into the conversation and optionally send a tagged
+ *    follow-up message so the AI can continue with real output
+ */
+(() => {
+  if (window.top !== window) return;
+  if (globalThis.__arbiterContentLoaded) return;
+
+  const hostname = (location.hostname || "").toLowerCase();
+  const isLocalhost =
+    hostname === "localhost" || hostname === "127.0.0.1" || hostname.endsWith(".localhost");
+  if (!hostname || isLocalhost) return;
+  if (!/^https?:$/.test(location.protocol)) return;
+  if (!globalThis.ArbiterAdapters || !globalThis.ArbiterHUD) return;
+
+  globalThis.__arbiterContentLoaded = true;
+
+  const adapter = ArbiterAdapters.detect(location);
+  const ALLOWED_RUNTIMES = new Set(["powershell", "pwsh", "cmd", "node", "python"]);
+  const READ_ONLY_ACTIONS = new Set([
+    "fs.search",
+    "fs.tree",
+    "fs.stat",
+    "git.status",
+    "system.processes",
+    "system.ports",
+  ]);
+  const MAX_COMMANDS = 5;
+  const STABLE_MS = 1100;
+  const STREAMING_GRACE_MS = 12000;
+  const IDLE_TIMEOUT_MS = 45000;
+  const MAX_LOCAL_OUTPUT = 400 * 1024;
+  const AUTO_SEND_WINDOW_MS = 10 * 60 * 1000;
+  const AUTO_SEND_MAX = 8;
+
+  let conversationId = adapter.getConversationId();
+  let conversationKey = adapter.id + "::" + conversationId;
+
+  let port = null;
+  let portRetryTimer = null;
+  let requestSeq = 0;
+  const pending = new Map();
+
+  let connection = "disconnected";
+  let servicePort = 17373;
+  let server = null;
+  let authError = null;
+  let lastError = null;
+  let settings = {
+    autoSendResults: true,
+    notify: true,
+    autoTeach: true,
+    agentPromptTemplate: "",
+  };
+  let agentModes = Object.create(null);
+  let agentMode = false;
+  let teaching = false;
+  let emergency = { engaged: false, since: null, reason: null };
+
+  const runs = new Map();
+  const sessions = new Map();
+  const sessionBySessionId = new Map();
+  const approvalToRequest = new Map();
+  const waiters = new Map();
+  const sessionWaiters = new Map();
+  const exitTimers = new Map();
+  let actionSeq = 0;
+  const contexts = new Map();
+  const seenBlocks = new Set();
+  const invalidBlocks = new Set();
+  const candidates = new Map();
+  const resultCards = new Map();
+  const recentAutoSends = new Map();
+  let autoSendCount = 0;
+  let autoSendWindowStart = 0;
+  let lastHref = location.href;
+  let scanTimer = null;
+  let periodicTimer = null;
+  let baselineTimer = null;
+
+  /* ------------------------------------------------------------------ */
+  /* Small utilities                                                     */
+  /* ------------------------------------------------------------------ */
+
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  function hashText(text) {
+    let hash = 0x811c9dc5;
+    for (let i = 0; i < text.length; i++) {
+      hash ^= text.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193);
+    }
+    return (hash >>> 0).toString(36) + "-" + text.length.toString(36);
+  }
+
+  function clip(value, max) {
+    const text = String(value == null ? "" : value);
+    return text.length > max ? text.slice(0, max) + "\n…[truncated " + (text.length - max) + " chars]" : text;
+  }
+
+  function src(source) {
+    return {
+      site: adapter.id,
+      conversationId,
+      ...(source || {}),
+    };
+  }
+
+  function isTerminalStatus(status) {
+    return ["done", "error", "denied", "cancelled"].includes(status);
+  }
+
+  function statusText(result) {
+    if (!result) return "unknown";
+    if (result.status === "denied") return "denied";
+    if (result.status === "cancelled") return "cancelled";
+    if (result.timedOut) return "timed out";
+    if (result.status === "error") return "error";
+    if (result.status === "running") return "running";
+    return "ok";
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* HUD                                                                 */
+  /* ------------------------------------------------------------------ */
+
+  let hud = null;
+  try {
+    hud = ArbiterHUD.createHud({
+      version: "0.1.0",
+      callbacks: {
+        onDecision: (approvalId, decision, scope) => decide(approvalId, decision, scope),
+        onCancel: (requestId) => cancelRun(requestId),
+        onStopSession: (sessionId) => stopSession(sessionId),
+        onEmergency: (engage) => setEmergency(engage),
+        onStopAll: () => stopAll(),
+        onRetry: () => retryConnection(),
+        onOpenControl: () => openControl(),
+        onOpenOptions: () => openOptions(),
+        onToggleAgent: (enabled) => setAgentMode(enabled),
+        onTeach: () => teachAgent(false),
+      },
+    });
+    (document.body || document.documentElement).appendChild(hud.host);
+    hud.setConnection({ connection: "connecting", port: servicePort });
+    hud.setEmergency(emergency);
+    hud.setAgentMode(false);
+  } catch (error) {
+    console.error("Arbiter: could not mount HUD", error);
+    hud = null;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Background port                                                     */
+  /* ------------------------------------------------------------------ */
+
+  function schedulePortRetry() {
+    if (portRetryTimer) return;
+    portRetryTimer = setTimeout(() => {
+      portRetryTimer = null;
+      connectPort();
+    }, 1500);
+  }
+
+  function connectPort() {
+    if (port) return;
+    try {
+      port = browser.runtime.connect({ name: "arbiter-hud" });
+    } catch (error) {
+      port = null;
+      schedulePortRetry();
+      return;
+    }
+    port.onMessage.addListener(onPortMessage);
+    port.onDisconnect.addListener(() => {
+      port = null;
+      for (const [, entry] of pending) {
+        clearTimeout(entry.timer);
+        entry.resolve({ ok: false, error: "Extension background disconnected." });
+      }
+      pending.clear();
+      for (const [requestId, waiter] of sessionWaiters) {
+        clearTimeout(waiter.timer);
+        waiter.resolve({ status: "error", requestId, error: "Extension background disconnected." });
+      }
+      sessionWaiters.clear();
+      if (hud) hud.setConnection({ connection: "disconnected", port: servicePort, authError, lastError: "Extension background is restarting." });
+      schedulePortRetry();
+    });
+    port.postMessage({ type: "register", site: adapter.id, url: location.href, conversationKey });
+    port.postMessage({ type: "state.get" });
+  }
+
+  function request(type, payload, timeoutMs) {
+    return new Promise((resolve) => {
+      if (!port) {
+        resolve({ ok: false, error: "Background connection is not ready yet." });
+        return;
+      }
+      const id = "c" + (++requestSeq).toString(36);
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        resolve({ ok: false, error: "Timed out waiting for the extension background." });
+      }, timeoutMs || 15000);
+      pending.set(id, { resolve, timer });
+      try {
+        port.postMessage({ type, ...(payload || {}), id });
+      } catch (error) {
+        clearTimeout(timer);
+        pending.delete(id);
+        resolve({ ok: false, error: String(error && error.message ? error.message : error) });
+      }
+    });
+  }
+
+  function onPortMessage(message) {
+    if (!message || typeof message !== "object") return;
+    switch (message.type) {
+      case "ack": {
+        const entry = pending.get(message.id);
+        if (!entry) return;
+        pending.delete(message.id);
+        clearTimeout(entry.timer);
+        entry.resolve({ ok: Boolean(message.ok), data: message.data || null, error: message.error || null });
+        break;
+      }
+      case "state":
+        applyState(message);
+        break;
+      case "approval.request":
+        if (hud && message.approval) hud.upsertApproval(message.approval);
+        if (message.approval && message.approval.requestId) {
+          approvalToRequest.set(message.approval.approvalId, message.approval.requestId);
+        }
+        break;
+      case "approval.resolved":
+        onApprovalResolved(message);
+        break;
+      case "run.updated":
+        onRunUpdated(message.run);
+        break;
+      case "exec.started":
+        onExecStarted(message);
+        break;
+      case "exec.output":
+        onExecOutput(message);
+        break;
+      case "exec.exit":
+        onExecExit(message);
+        break;
+      case "exec.result":
+        onExecResult(message.result);
+        break;
+      case "exec.denied":
+        onExecDenied(message);
+        break;
+      case "session.started":
+        onSessionStarted(message);
+        break;
+      case "session.output":
+        onSessionOutput(message);
+        break;
+      case "session.exit":
+        onSessionExit(message);
+        break;
+      case "session.denied":
+        onSessionDenied(message);
+        break;
+      case "session.error":
+        onSessionError(message);
+        break;
+      default:
+        break;
+    }
+  }
+
+  function applyState(state) {
+    if (!state || typeof state !== "object") return;
+    connection = state.connection || "disconnected";
+    servicePort = Number(state.port) || servicePort;
+    server = state.server || null;
+    authError = state.authError || null;
+    lastError = state.lastError || null;
+    emergency = state.emergency || { engaged: false };
+    settings = { ...settings, ...(state.settings || {}) };
+    agentModes = state.agentModes && typeof state.agentModes === "object" ? state.agentModes : Object.create(null);
+
+    if (hud) {
+      hud.setConnection({
+        connection,
+        port: servicePort,
+        server,
+        authError,
+        lastError,
+      });
+      hud.setEmergency(emergency);
+      if (Array.isArray(state.approvals)) hud.setApprovals(state.approvals);
+      if (Array.isArray(state.terminals)) hud.setSessions(state.terminals);
+      if (Array.isArray(state.runs)) {
+        for (const run of state.runs) {
+          if (run && run.requestId && run.approvalId) approvalToRequest.set(run.approvalId, run.requestId);
+        }
+        hud.setRuns(state.runs);
+      }
+      const desired = Boolean(agentModes[conversationKey] && agentModes[conversationKey].enabled);
+      if (desired !== agentMode) {
+        if (desired) baselineScan();
+        setAgentModeState(desired);
+        if (!desired) haltAll("agent-off");
+      }
+    }
+
+    if (emergency.engaged) haltAll("emergency-stop");
+  }
+
+  function setAgentModeState(enabled) {
+    agentMode = Boolean(enabled);
+    if (hud) hud.setAgentMode(agentMode);
+  }
+
+  function onRunUpdated(run) {
+    if (!run || !run.requestId) return;
+    const record = runs.get(run.requestId);
+    if (record) record.status = run.status || record.status;
+    if (hud) hud.upsertRun(run);
+  }
+
+  function onExecStarted(message) {
+    const record = runs.get(message.requestId);
+    if (record) {
+      record.status = "running";
+      record.pid = message.pid || record.pid;
+      record.startedAt = message.startedAt || record.startedAt;
+    }
+    if (hud) {
+      const run = record ? { ...record.meta, status: "running", pid: message.pid } : { requestId: message.requestId, command: "", status: "running", pid: message.pid };
+      hud.upsertRun(run);
+    }
+  }
+
+  function appendLocalOutput(record, stream, data) {
+    if (!record || typeof data !== "string" || !data) return;
+    const key = stream === "stderr" ? "stderr" : "stdout";
+    const room = MAX_LOCAL_OUTPUT - record[key].length;
+    if (room > 0) record[key] += data.slice(0, room);
+    if (data.length > room) record.truncated = true;
+  }
+
+  function onExecOutput(message) {
+    const record = runs.get(message.requestId);
+    if (record) {
+      appendLocalOutput(record, message.stream, message.data);
+      if (message.stream === "stdout" && record.meta) record.meta.truncated = record.truncated;
+    }
+    if (hud) hud.appendOutput(message.requestId, message.stream, message.data);
+  }
+
+  function onExecExit(message) {
+    const record = runs.get(message.requestId);
+    if (record) {
+      record.status = message.cancelled ? "cancelled" : message.code === 0 ? "done" : "error";
+      record.code = message.code;
+      record.cancelled = Boolean(message.cancelled);
+      record.timedOut = Boolean(message.timedOut);
+      record.truncated = Boolean(message.truncated) || record.truncated;
+      record.durationMs = message.durationMs;
+    }
+    // exec.result normally follows; give it a moment before synthesising one.
+    if (exitTimers.has(message.requestId)) clearTimeout(exitTimers.get(message.requestId));
+    exitTimers.set(
+      message.requestId,
+      setTimeout(() => {
+        exitTimers.delete(message.requestId);
+        if (!record || record.terminal) return;
+        const result = synthesiseResult(record, message);
+        finaliseRun(result);
+      }, 650),
+    );
+  }
+
+  function synthesiseResult(record, message) {
+    const meta = record.meta || {};
+    return {
+      requestId: record.requestId,
+      command: meta.command || record.command || "",
+      runtime: meta.runtime || record.runtime || "powershell",
+      cwd: meta.cwd || record.cwd || "",
+      status: message.cancelled ? "cancelled" : message.code === 0 ? "done" : "error",
+      code: message.code,
+      durationMs: message.durationMs,
+      cancelled: Boolean(message.cancelled),
+      timedOut: Boolean(message.timedOut),
+      truncated: Boolean(message.truncated) || Boolean(record.truncated),
+      stdout: record.stdout || "",
+      stderr: record.stderr || "",
+      stdoutTail: "",
+      error: null,
+      endedAt: Date.now(),
+    };
+  }
+
+  function onExecResult(result) {
+    if (!result || !result.requestId) return;
+    const record = runs.get(result.requestId);
+    if (record) {
+      if (typeof result.stdout === "string" && result.stdout.length > record.stdout.length) record.stdout = result.stdout;
+      if (typeof result.stderr === "string" && result.stderr.length > record.stderr.length) record.stderr = result.stderr;
+    }
+    finaliseRun(result);
+  }
+
+  function onExecDenied(message) {
+    const record = runs.get(message.requestId);
+    const meta = (record && record.meta) || (message.run || {});
+    const result = {
+      ...(message.run || {}),
+      requestId: message.requestId,
+      command: meta.command || "",
+      runtime: meta.runtime || "powershell",
+      cwd: meta.cwd || "",
+      status: "denied",
+      code: null,
+      durationMs: null,
+      stdout: (record && record.stdout) || "",
+      stderr: (record && record.stderr) || "",
+      error: message.message || message.reason || "Denied",
+      endedAt: Date.now(),
+    };
+    finaliseRun(result);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Persistent terminals                                               */
+  /* ------------------------------------------------------------------ */
+
+  function sessionResult(record, overrides) {
+    const meta = record.meta || {};
+    return {
+      requestId: record.requestId,
+      sessionId: record.sessionId || "",
+      title: meta.title || "",
+      command: meta.command || "",
+      runtime: meta.runtime || "powershell",
+      cwd: meta.cwd || "",
+      status: record.status || "running",
+      code: null,
+      durationMs: null,
+      cancelled: false,
+      timedOut: false,
+      truncated: Boolean(record.truncated),
+      stdout: record.stdout || "",
+      stderr: record.stderr || "",
+      error: null,
+      endedAt: null,
+      ...(overrides || {}),
+    };
+  }
+
+  function waitForSessionStart(requestId, timeoutMs) {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        sessionWaiters.delete(requestId);
+        resolve({ status: "error", requestId, error: "Timed out waiting for the terminal to start." });
+      }, timeoutMs || 600000);
+      sessionWaiters.set(requestId, { resolve, timer });
+    });
+  }
+
+  function resolveSessionWaiter(requestId, result) {
+    const waiter = sessionWaiters.get(requestId);
+    if (!waiter) return;
+    sessionWaiters.delete(requestId);
+    clearTimeout(waiter.timer);
+    waiter.resolve(result);
+  }
+
+  function onSessionStarted(message) {
+    const record = sessions.get(message.requestId);
+    if (!record || record.terminal || record.started) return;
+    record.started = true;
+    record.sessionId = message.sessionId || record.sessionId;
+    if (record.sessionId) sessionBySessionId.set(record.sessionId, record.requestId);
+    record.status = "running";
+    Object.assign(record.meta, {
+      title: message.title || record.meta.title,
+      runtime: message.runtime || record.meta.runtime,
+      command: message.command || record.meta.command,
+      cwd: message.cwd || record.meta.cwd,
+      pid: message.pid || record.meta.pid || null,
+      startedAt: message.startedAt || Date.now(),
+      risk: message.risk || record.meta.risk || null,
+    });
+    if (hud) hud.upsertSession(message);
+    const started = sessionResult(record, { status: "running" });
+    insertResultCard(record.ctx, started);
+    if (record.ctx) record.ctx.results.push(started);
+    resolveSessionWaiter(record.requestId, {
+      status: "running",
+      requestId: record.requestId,
+      sessionId: record.sessionId,
+    });
+  }
+
+  function onSessionOutput(message) {
+    const requestId = sessionBySessionId.get(message.sessionId);
+    const record = requestId ? sessions.get(requestId) : null;
+    if (record) appendLocalOutput(record, message.stream, message.data);
+    if (hud) hud.appendSessionOutput(message.sessionId, message.stream, message.data);
+  }
+
+  function onSessionExit(message) {
+    const requestId = message.requestId || sessionBySessionId.get(message.sessionId);
+    const record = requestId ? sessions.get(requestId) : null;
+    if (!record) {
+      if (hud) hud.finishSession(message);
+      return;
+    }
+    finaliseSession(record, {
+      status: message.cancelled ? "cancelled" : message.code === 0 ? "done" : "error",
+      code: message.code,
+      durationMs: message.durationMs,
+      cancelled: Boolean(message.cancelled),
+      truncated: Boolean(message.truncated) || record.truncated,
+      error: message.error || null,
+      endedAt: Date.now(),
+    });
+  }
+
+  function onSessionDenied(message) {
+    const record = sessions.get(message.requestId);
+    if (!record) return;
+    finaliseSession(record, {
+      status: "denied",
+      error: message.message || message.reason || "Denied",
+      endedAt: Date.now(),
+    });
+    if (hud) hud.toast("Terminal request denied.", "info");
+  }
+
+  function onSessionError(message) {
+    const requestId = message.requestId || (message.sessionId ? sessionBySessionId.get(message.sessionId) : null);
+    const record = requestId ? sessions.get(requestId) : null;
+    if (!record) return;
+    finaliseSession(record, {
+      status: "error",
+      error: message.message || "The terminal failed.",
+      endedAt: Date.now(),
+    });
+  }
+
+  function finaliseSession(record, overrides) {
+    if (!record || record.terminal) return;
+    record.terminal = true;
+    record.status = overrides.status;
+    Object.assign(record.meta, overrides);
+    const result = sessionResult(record, overrides);
+    if (hud && record.sessionId) {
+      hud.finishSession({
+        sessionId: record.sessionId,
+        status: result.status,
+        code: result.code,
+        durationMs: result.durationMs,
+        cancelled: result.cancelled,
+        truncated: result.truncated,
+        error: result.error,
+      });
+    }
+    resolveSessionWaiter(record.requestId, result);
+    const card = resultCards.get(record.requestId);
+    if (card) card.update(result);
+    else if (record.ctx) insertResultCard(record.ctx, result);
+    if (record.ctx) {
+      const index = record.ctx.results.findIndex((entry) => entry && entry.requestId === record.requestId);
+      if (index >= 0) record.ctx.results[index] = result;
+      else if (!record.ctx.completed) record.ctx.results.push(result);
+    }
+    if (record.status === "denied" && record.ctx) {
+      record.ctx.halted = true;
+      record.ctx.haltReason = "denied";
+    }
+    pruneSessionRecords();
+  }
+
+  function pruneSessionRecords() {
+    if (sessions.size <= 60) return;
+    for (const [requestId, record] of sessions) {
+      if (sessions.size <= 40) break;
+      if (!record.terminal) continue;
+      sessions.delete(requestId);
+      if (record.sessionId) sessionBySessionId.delete(record.sessionId);
+    }
+  }
+
+  function onApprovalResolved(message) {
+    if (!message) return;
+    if (hud) hud.resolveApproval(message.approvalId, message.decision);
+    if (message.decision !== "deny") return;
+    const requestId = message.requestId || approvalToRequest.get(message.approvalId);
+    if (!requestId) return;
+    const sessionRecord = sessions.get(requestId);
+    if (sessionRecord && !sessionRecord.terminal) {
+      finaliseSession(sessionRecord, {
+        status: "denied",
+        error: "Denied by user",
+        durationMs: 0,
+        endedAt: Date.now(),
+      });
+      return;
+    }
+    const record = runs.get(requestId);
+    if (record && record.terminal) return;
+    const meta = (record && record.meta) || {};
+    finaliseRun({
+      ...meta,
+      requestId,
+      command: meta.command || (record && record.command) || "",
+      runtime: meta.runtime || "powershell",
+      cwd: meta.cwd || "",
+      status: "denied",
+      code: null,
+      stdout: (record && record.stdout) || "",
+      stderr: "",
+      error: "Denied by user",
+      durationMs: 0,
+      endedAt: Date.now(),
+    });
+  }
+
+  function finaliseRun(result) {
+    if (!result || !result.requestId) return;
+    const record = runs.get(result.requestId);
+    if (record) {
+      if (record.terminal) return;
+      record.terminal = true;
+      record.status = result.status;
+      Object.assign(record.meta || {}, result);
+    }
+    if (exitTimers.has(result.requestId)) {
+      clearTimeout(exitTimers.get(result.requestId));
+      exitTimers.delete(result.requestId);
+    }
+    if (hud) hud.finishRun(result);
+    const waiter = waiters.get(result.requestId);
+    if (waiter) {
+      waiters.delete(result.requestId);
+      clearTimeout(waiter.timer);
+      waiter.resolve(result);
+    }
+    if (record && record.ctx) {
+      record.ctx.results.push(result);
+      insertResultCard(record.ctx, result);
+    }
+  }
+
+  function waitForTerminal(requestId, timeoutMs) {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        waiters.delete(requestId);
+        const record = runs.get(requestId);
+        resolve({
+          requestId,
+          command: (record && record.meta && record.meta.command) || "",
+          runtime: (record && record.meta && record.meta.runtime) || "powershell",
+          status: "error",
+          code: null,
+          stdout: (record && record.stdout) || "",
+          stderr: (record && record.stderr) || "",
+          error: "Timed out waiting for the service result.",
+          durationMs: null,
+          endedAt: Date.now(),
+        });
+      }, timeoutMs || 1900000);
+      waiters.set(requestId, { resolve, timer });
+    });
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Block detection                                                     */
+  /* ------------------------------------------------------------------ */
+
+  function stripFence(text) {
+    let value = String(text || "").replace(/\r\n/g, "\n").trim();
+    const fenced = value.match(/^```arbiter(?:-tool)?[^\n]*\n([\s\S]*?)\n?```\s*$/i);
+    if (fenced) return fenced[1].trim();
+    if (/^```arbiter(?:-tool)?/i.test(value)) {
+      value = value.replace(/^```[^\n]*\n?/, "").replace(/\n?```\s*$/, "");
+    }
+    return value.trim();
+  }
+
+  function cleanCodeText(text) {
+    let value = stripFence(text);
+    // Some renderers put the language label inside the block.
+    value = value.replace(/^arbiter(?:-tool)?\s*\n/i, "").trim();
+    return value;
+  }
+
+  function looksTagged(blockEl, codeEl, rawText) {
+    const classText = [
+      blockEl.getAttribute("class") || "",
+      codeEl.getAttribute("class") || "",
+      blockEl.getAttribute("data-language") || "",
+      codeEl.getAttribute("data-language") || "",
+      blockEl.getAttribute("data-code-language") || "",
+      codeEl.getAttribute("data-code-language") || "",
+      blockEl.parentElement ? blockEl.parentElement.getAttribute("data-language") || "" : "",
+    ].join(" ");
+    if (/\barbiter(?:-tool)?\b/i.test(classText)) return true;
+
+    const header = blockEl.parentElement
+      ? blockEl.parentElement.querySelector("[class*='language' i], [class*='header' i], [class*='title' i]")
+      : null;
+    if (header) {
+      const label = (header.textContent || "").trim();
+      if (label.length <= 80 && /\barbiter(?:-tool)?\b/i.test(label)) return true;
+    }
+    return /^```arbiter(?:-tool)?\b/i.test(String(rawText || "").trim());
+  }
+
+  function collectTaggedBlocks() {
+    const container = adapter.getMessagesContainer() || document.body;
+    const nodes = container.querySelectorAll("pre, code");
+    const blocks = [];
+    const handled = new Set();
+
+    for (const node of nodes) {
+      if (node.closest("[data-arbiter-ui]")) continue;
+      if (node.closest("form, textarea, input, [contenteditable='true']")) continue;
+      const blockEl = node.tagName === "PRE" ? node : node.closest("pre") || node;
+      if (handled.has(blockEl)) continue;
+      handled.add(blockEl);
+      if (blockEl.querySelector("pre")) continue;
+      const codeEl = blockEl.tagName === "PRE" ? blockEl.querySelector("code") : blockEl;
+      if (!codeEl) continue;
+      const rawText = codeEl.textContent || blockEl.textContent || "";
+      if (!looksTagged(blockEl, codeEl, rawText)) continue;
+      const text = cleanCodeText(rawText);
+      if (!text) continue;
+      blocks.push({ blockEl, codeEl, text });
+    }
+    return { container, blocks };
+  }
+
+  function parseCommands(text) {
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      return { error: "the block is not valid JSON" };
+    }
+    let items = [];
+    if (Array.isArray(parsed)) items = parsed;
+    else if (parsed && typeof parsed === "object" && Array.isArray(parsed.commands)) items = parsed.commands;
+    else if (parsed && typeof parsed === "object") items = [parsed];
+    else return { error: "expected a JSON object with a command or action" };
+
+    const commands = [];
+    for (const item of items) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      if (item.action != null) {
+        const parsedAction = parseActionItem(item);
+        if (parsedAction.error) return { error: parsedAction.error };
+        commands.push(parsedAction.entry);
+        continue;
+      }
+      const command = typeof item.command === "string" ? item.command.trim() : "";
+      if (!command) continue;
+      if (command.length > 8000) return { error: "the command is longer than 8000 characters" };
+      const runtimeRaw = item.runtime == null || item.runtime === "" ? "powershell" : String(item.runtime).toLowerCase();
+      if (!ALLOWED_RUNTIMES.has(runtimeRaw)) {
+        return { error: `unsupported runtime "${item.runtime}"` };
+      }
+      let timeoutMs = null;
+      if (Number.isFinite(Number(item.timeoutMs))) {
+        timeoutMs = Math.min(1800000, Math.max(1000, Math.round(Number(item.timeoutMs))));
+      }
+      commands.push({
+        kind: "exec",
+        command,
+        runtime: runtimeRaw,
+        cwd: typeof item.cwd === "string" ? item.cwd.slice(0, 512) : "",
+        reason: typeof item.reason === "string" ? item.reason.slice(0, 400) : "",
+        timeoutMs,
+      });
+    }
+    if (!commands.length) return { error: "no valid command or action found" };
+    return { commands };
+  }
+
+  function parseActionItem(item) {
+    const action = typeof item.action === "string" ? item.action.trim() : "";
+    if (!action) return { error: "the action must be a non-empty string" };
+
+    if (action === "session.start") {
+      const command = typeof item.command === "string" ? item.command.trim() : "";
+      if (!command) return { error: "session.start requires a command" };
+      if (command.length > 8000) return { error: "the command is longer than 8000 characters" };
+      const runtime = item.runtime == null || item.runtime === "" ? "powershell" : String(item.runtime).toLowerCase();
+      if (!ALLOWED_RUNTIMES.has(runtime)) return { error: `unsupported runtime "${item.runtime}"` };
+      return {
+        entry: {
+          kind: "session_start",
+          action,
+          command,
+          runtime,
+          cwd: typeof item.cwd === "string" ? item.cwd.slice(0, 512) : "",
+          title: typeof item.title === "string" ? item.title.slice(0, 120) : "",
+          reason: typeof item.reason === "string" ? item.reason.slice(0, 400) : "",
+          label: "start " + runtime + (item.title ? " · " + String(item.title).slice(0, 80) : ""),
+        },
+      };
+    }
+
+    if (action === "session.write" || action === "session.read" || action === "session.stop") {
+      const sessionId = typeof item.sessionId === "string" ? item.sessionId.trim().slice(0, 160) : "";
+      if (!sessionId) return { error: `${action} requires a sessionId` };
+      const payload = { sessionId };
+      if (action === "session.write") {
+        const data = typeof item.data === "string" ? item.data : "";
+        if (!data) return { error: "session.write requires data" };
+        if (data.length > 65536) return { error: "session.write data is longer than 65536 characters" };
+        payload.data = data;
+        payload.newline = item.newline !== false;
+      } else if (action === "session.read") {
+        if (Number.isFinite(Number(item.limit))) {
+          payload.limit = Math.min(512 * 1024, Math.max(1024, Math.round(Number(item.limit))));
+        }
+      } else {
+        payload.reason = typeof item.reason === "string" ? item.reason.slice(0, 300) : "";
+      }
+      return {
+        entry: { kind: "action", action, payload, command: sessionId, label: `${action} ${sessionId}` },
+      };
+    }
+
+    if (READ_ONLY_ACTIONS.has(action)) {
+      const payload = {};
+      const path = typeof item.path === "string" ? item.path.trim() : "";
+      if (["fs.search", "fs.tree", "fs.stat", "git.status"].includes(action) && !path) {
+        return { error: `${action} requires a path` };
+      }
+      if (path) payload.path = path.slice(0, 1024);
+      if (action === "fs.search") {
+        if (typeof item.query !== "string" || !item.query.trim()) return { error: "fs.search requires a query" };
+        payload.query = item.query.trim().slice(0, 500);
+        payload.regex = Boolean(item.regex);
+        if (typeof item.include === "string" && item.include.trim()) payload.include = item.include.trim().slice(0, 200);
+        if (Number.isFinite(Number(item.maxResults))) {
+          payload.maxResults = Math.min(1000, Math.max(1, Math.round(Number(item.maxResults))));
+        }
+        if (Number.isFinite(Number(item.contextLines))) {
+          payload.contextLines = Math.min(5, Math.max(0, Math.round(Number(item.contextLines))));
+        }
+      } else if (action === "fs.tree") {
+        if (Number.isFinite(Number(item.depth))) payload.depth = Math.min(8, Math.max(0, Math.round(Number(item.depth))));
+      } else if (action === "system.processes") {
+        if (typeof item.filter === "string") payload.filter = item.filter.slice(0, 120);
+        if (Number.isFinite(Number(item.limit))) payload.limit = Math.min(300, Math.max(1, Math.round(Number(item.limit))));
+      }
+      return {
+        entry: {
+          kind: "action",
+          action,
+          payload,
+          command: path || action,
+          label: action + (path ? " " + path : "") + (action === "fs.search" ? " · " + payload.query : ""),
+        },
+      };
+    }
+
+    return { error: `unsupported action "${action}"` };
+  }
+
+  function scheduleScan(delay) {
+    if (scanTimer) return;
+    scanTimer = setTimeout(() => {
+      scanTimer = null;
+      scan();
+    }, delay == null ? 650 : delay);
+  }
+
+  function scan(options) {
+    const baseline = Boolean(options && options.baseline);
+    if (!agentMode && !baseline) return;
+    let container;
+    let blocks;
+    try {
+      ({ container, blocks } = collectTaggedBlocks());
+    } catch {
+      return;
+    }
+    const now = Date.now();
+    const activeKeys = new Set();
+
+    for (const block of blocks) {
+      const messageEl = adapter.resolveMessageElement(block.blockEl, container);
+      if (!messageEl) continue;
+      const messageKey = adapter.messageKey(messageEl);
+      const key = messageKey + "::" + hashText(block.text);
+      activeKeys.add(key);
+      if (seenBlocks.has(key) || invalidBlocks.has(key)) continue;
+      if (baseline) {
+        seenBlocks.add(key);
+        continue;
+      }
+      const existing = candidates.get(key);
+      if (existing) {
+        if (existing.text !== block.text) {
+          existing.text = block.text;
+          existing.since = now;
+        }
+        existing.blockEl = block.blockEl;
+        existing.messageEl = messageEl;
+      } else {
+        candidates.set(key, {
+          key,
+          text: block.text,
+          since: now,
+          blockEl: block.blockEl,
+          messageEl,
+          container,
+        });
+      }
+    }
+
+    for (const key of [...candidates.keys()]) {
+      if (!activeKeys.has(key)) candidates.delete(key);
+    }
+    if (baseline) return;
+    maybeProcessCandidates();
+  }
+
+  function baselineScan() {
+    scan({ baseline: true });
+  }
+
+  function maybeProcessCandidates() {
+    const now = Date.now();
+    const streaming = safeIsStreaming();
+    for (const [key, candidate] of [...candidates]) {
+      if (!candidate.blockEl.isConnected) {
+        candidates.delete(key);
+        continue;
+      }
+      const age = now - candidate.since;
+      if (age < STABLE_MS) continue;
+      if (streaming && age < STREAMING_GRACE_MS) continue;
+      let parsed;
+      try {
+        parsed = parseCommands(candidate.text);
+      } catch {
+        parsed = { error: "could not parse the block" };
+      }
+      if (parsed.error) {
+        invalidBlocks.add(key);
+        candidates.delete(key);
+        if (hud) hud.toast("Ignored arbiter block: " + parsed.error, "warn");
+        continue;
+      }
+      seenBlocks.add(key);
+      candidates.delete(key);
+      enqueueCommands(candidate, parsed.commands);
+    }
+  }
+
+  function safeIsStreaming() {
+    try {
+      return adapter.isStreaming(adapter.getComposer());
+    } catch {
+      return false;
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Command queue (sequential, max 5 per assistant message)             */
+  /* ------------------------------------------------------------------ */
+
+  function enqueueCommands(candidate, commands) {
+    const messageKey = adapter.messageKey(candidate.messageEl);
+    let ctx = contexts.get(messageKey);
+    if (ctx && (ctx.halted || ctx.completed)) return;
+    if (!ctx) {
+      ctx = {
+        key: messageKey,
+        messageEl: candidate.messageEl,
+        container: candidate.container,
+        queue: [],
+        enqueued: 0,
+        running: false,
+        halted: false,
+        completed: false,
+        results: [],
+        cards: [],
+        sending: false,
+        autoSent: false,
+        autoSendTried: false,
+        haltReason: null,
+      };
+      contexts.set(messageKey, ctx);
+    }
+    const room = MAX_COMMANDS - ctx.enqueued;
+    if (room <= 0) {
+      if (hud) hud.toast("Arbiter runs at most 5 commands per assistant message.", "warn");
+      return;
+    }
+    for (const command of commands.slice(0, room)) {
+      ctx.queue.push({ ...command, status: "queued", requestId: null, result: null });
+      ctx.enqueued += 1;
+    }
+    if (commands.length > room && hud) {
+      hud.toast("Only the first 5 commands in this message were queued.", "warn");
+    }
+    void processQueue(ctx);
+  }
+
+  async function processQueue(ctx) {
+    if (ctx.running || ctx.halted || ctx.completed) return;
+    ctx.running = true;
+
+    while (!ctx.halted) {
+      const item = ctx.queue.find((entry) => entry.status === "queued");
+      if (!item) break;
+
+      if (emergency.engaged) {
+        ctx.halted = true;
+        ctx.haltReason = "emergency-stop";
+        if (hud) hud.toast("Emergency stop is engaged — command was not sent.", "error");
+        break;
+      }
+
+      if (item.kind === "session_start") {
+        item.status = "sending";
+        const response = await request(
+          "session.request",
+          {
+            action: "session.start",
+            payload: {
+              command: item.command,
+              runtime: item.runtime,
+              cwd: item.cwd || undefined,
+              title: item.title || undefined,
+              reason: item.reason || undefined,
+              source: src({ messageId: ctx.key }),
+            },
+          },
+          20000,
+        );
+
+        if (!response.ok || !response.data || !response.data.requestId) {
+          item.status = "error";
+          ctx.halted = true;
+          ctx.haltReason = "send-failed";
+          if (hud) hud.toast(response.error || "Could not start the terminal.", "error");
+          break;
+        }
+
+        const info = response.data;
+        item.requestId = info.requestId;
+        item.status = info.status || "submitting";
+        const record = {
+          requestId: info.requestId,
+          sessionId: null,
+          meta: { ...item, status: info.status || "submitting" },
+          ctx,
+          item,
+          stdout: "",
+          stderr: "",
+          terminal: false,
+          truncated: false,
+          status: info.status || "submitting",
+        };
+        sessions.set(info.requestId, record);
+        if (info.approvalId) approvalToRequest.set(info.approvalId, info.requestId);
+
+        const started = await waitForSessionStart(info.requestId, 600000);
+        item.status = started.status;
+        if (started.status === "denied") {
+          ctx.halted = true;
+          ctx.haltReason = "denied";
+          break;
+        }
+        if (started.status === "error" && !record.sessionId) {
+          finaliseSession(record, {
+            status: "error",
+            error: started.error || "The terminal did not start.",
+            endedAt: Date.now(),
+          });
+        }
+        continue;
+      }
+
+      if (item.kind === "action") {
+        await runActionItem(ctx, item);
+        continue;
+      }
+
+      item.status = "sending";
+      const response = await request(
+        "exec.request",
+        {
+          request: {
+            command: item.command,
+            runtime: item.runtime,
+            cwd: item.cwd || undefined,
+            reason: item.reason || undefined,
+            timeoutMs: item.timeoutMs || undefined,
+            source: src({ messageId: ctx.key }),
+          },
+        },
+        20000,
+      );
+
+      if (!response.ok || !response.data || !response.data.run) {
+        item.status = "error";
+        ctx.halted = true;
+        ctx.haltReason = "send-failed";
+        if (hud) hud.toast(response.error || "Could not send the command.", "error");
+        break;
+      }
+
+      const run = response.data.run;
+      item.requestId = run.requestId;
+      item.status = run.status || "submitting";
+      const record = {
+        requestId: run.requestId,
+        meta: { ...run },
+        ctx,
+        item,
+        stdout: "",
+        stderr: "",
+        terminal: false,
+        truncated: false,
+        status: run.status || "submitting",
+      };
+      runs.set(run.requestId, record);
+      if (run.approvalId) approvalToRequest.set(run.approvalId, run.requestId);
+      if (hud) hud.upsertRun(run);
+
+      const result = await waitForTerminal(run.requestId);
+      item.status = result.status;
+      item.result = result;
+      record.terminal = true;
+      record.status = result.status;
+
+      if (result.status === "denied") {
+        ctx.halted = true;
+        ctx.haltReason = "denied";
+        break;
+      }
+    }
+
+    ctx.running = false;
+    if (!ctx.queue.some((item) => item.status === "queued")) {
+      ctx.completed = true;
+      if (!ctx.halted) {
+        void finishContext(ctx);
+      } else if (ctx.haltReason === "denied" && ctx.results.length && hud) {
+        hud.toast("Approval denied — remaining commands in this message were not sent.", "info");
+      }
+    }
+  }
+
+  async function runActionItem(ctx, item) {
+    item.status = "sending";
+    const timeout = item.action === "fs.search" || item.action === "fs.tree" ? 65000 : 35000;
+    const response = await request("session.request", { action: item.action, payload: item.payload }, timeout);
+    const frame = response.data;
+    let result;
+    if (!response.ok || !frame) {
+      result = {
+        requestId: "act_" + (++actionSeq).toString(36),
+        command: item.label || item.action,
+        runtime: item.runtime || "tool",
+        cwd: item.cwd || "",
+        status: "error",
+        code: null,
+        durationMs: null,
+        stdout: "",
+        stderr: "",
+        error: response.error || "The service did not answer.",
+        endedAt: Date.now(),
+      };
+    } else {
+      result = actionResult(item, frame);
+    }
+    item.status = result.status;
+    item.result = result;
+    insertResultCard(ctx, result);
+    ctx.results.push(result);
+  }
+
+  function actionResult(item, frame) {
+    const result = {
+      requestId: frame.opId || "act_" + (++actionSeq).toString(36),
+      command: item.label || item.action,
+      runtime: item.runtime || "tool",
+      cwd: item.cwd || "",
+      status: "done",
+      code: 0,
+      durationMs: null,
+      stdout: "",
+      stderr: "",
+      error: null,
+      truncated: false,
+      endedAt: Date.now(),
+      action: item.action,
+    };
+
+    if (item.action === "session.read") {
+      result.code = null;
+      result.stdout = typeof frame.stdout === "string" ? frame.stdout : "";
+      result.stderr = typeof frame.stderr === "string" ? frame.stderr : "";
+      result.truncated = Boolean(frame.truncated);
+      return result;
+    }
+
+    if (item.action === "session.write" || item.action === "session.stop") {
+      const ok = frame.ok !== false;
+      if (!ok) {
+        result.status = "error";
+        result.code = null;
+        result.error = frame.reason || frame.message || "The service rejected the request.";
+      } else {
+        result.stdout =
+          item.action === "session.write"
+            ? `Input sent to ${frame.sessionId || item.payload.sessionId}.`
+            : `Stop requested for ${frame.sessionId || item.payload.sessionId}.`;
+      }
+      return result;
+    }
+
+    result.stdout = formatToolResult(item.action, frame);
+    return result;
+  }
+
+  function formatToolResult(action, frame) {
+    if (!frame || typeof frame !== "object") return "(no result)";
+    if (action === "fs.search") {
+      const matches = Array.isArray(frame.matches) ? frame.matches : [];
+      const lines = matches.map((match) => {
+        const where = `${match.relative || match.path}:${match.line}:${match.column}`;
+        const before = Array.isArray(match.before) ? match.before.map((line) => "  " + line) : [];
+        const after = Array.isArray(match.after) ? match.after.map((line) => "  " + line) : [];
+        return [where, ...before, "> " + (match.text || ""), ...after].join("\n");
+      });
+      const summary =
+        `${matches.length} match(es) in ${frame.filesSearched || 0} file(s)` + (frame.truncated ? " · truncated" : "");
+      return clip(lines.join("\n\n") || "(no matches)", 32000) + "\n\n" + summary;
+    }
+    if (action === "fs.tree") {
+      const entries = Array.isArray(frame.entries) ? frame.entries : [];
+      const lines = entries.map((entry) => {
+        const indent = "  ".repeat(Math.max(0, Number(entry.depth) || 0));
+        return indent + (entry.type === "directory" ? "[d] " : "") + (entry.relative || entry.name);
+      });
+      return clip(`${frame.path || ""}\n${lines.join("\n")}` + (frame.truncated ? "\n…truncated" : ""), 32000);
+    }
+    if (action === "git.status") {
+      if (frame.ok === false) return "git: " + (frame.error || "not available");
+      const changes = Array.isArray(frame.changes)
+        ? frame.changes.map((change) => `${change.status || "?"} ${change.path}`).join("\n")
+        : "";
+      return [
+        "root: " + (frame.root || ""),
+        "branch: " + (frame.branch || ""),
+        changes || "(clean)",
+        frame.diffStat ? "diff:\n" + frame.diffStat : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+    }
+    if (action === "system.processes") {
+      const list = Array.isArray(frame.processes) ? frame.processes : [];
+      const lines = list.map(
+        (entry) => `${entry.pid}\t${entry.name}\t${Math.round((Number(entry.memory) || 0) / 1048576)} MB`,
+      );
+      return clip(lines.join("\n") || "(none)", 32000) + `\n(${list.length})`;
+    }
+    if (action === "system.ports") {
+      const list = Array.isArray(frame.ports) ? frame.ports : [];
+      const lines = list.map((entry) => `${entry.address}:${entry.port} pid ${entry.pid}`);
+      return clip(lines.join("\n") || "(none)", 32000) + `\n(${list.length})`;
+    }
+    return clip(JSON.stringify(frame, null, 2), 32000);
+  }
+
+  function haltAll(reason) {
+    for (const ctx of contexts.values()) {
+      if (!ctx.completed && !ctx.halted) {
+        ctx.halted = true;
+        ctx.haltReason = reason;
+      }
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Result cards in the conversation                                    */
+  /* ------------------------------------------------------------------ */
+
+  function cardInsertPoint(ctx) {
+    const container = ctx.container && ctx.container.isConnected ? ctx.container : adapter.getMessagesContainer();
+    if (!container) return null;
+    const anchor = ctx.messageEl && ctx.messageEl.isConnected && container.contains(ctx.messageEl) ? ctx.messageEl : null;
+    if (!anchor) return { container, after: null };
+    let row = anchor;
+    let depth = 0;
+    while (row.parentElement && row.parentElement !== container && depth < 20) {
+      row = row.parentElement;
+      depth += 1;
+    }
+    return { container, after: row.parentElement === container ? row : null };
+  }
+
+  function insertResultCard(ctx, result) {
+    if (!hud) return;
+    const existing = resultCards.get(result.requestId);
+    if (existing) {
+      existing.update(result);
+      return;
+    }
+    let card;
+    try {
+      card = ArbiterHUD.createResultCard(result, {
+        showSend: false,
+        onSend: () => sendResultsForContext(ctx),
+      });
+    } catch (error) {
+      console.error("Arbiter: result card failed", error);
+      return;
+    }
+    const point = cardInsertPoint(ctx);
+    if (point && point.after && point.after.parentElement === point.container) {
+      point.after.insertAdjacentElement("afterend", card.host);
+    } else if (point && point.container) {
+      point.container.appendChild(card.host);
+    } else {
+      (document.body || document.documentElement).appendChild(card.host);
+    }
+    resultCards.set(result.requestId, card);
+    ctx.cards.push(card);
+  }
+
+  function revealSendOnLastCard(ctx) {
+    const card = ctx.cards[ctx.cards.length - 1];
+    if (!card) return;
+    if (typeof card.setSendVisible === "function") card.setSendVisible(true);
+    if (ctx.cards.length > 1 && typeof card.setSendVisible === "function") {
+      // Only the final card carries the group action.
+      for (const other of ctx.cards.slice(0, -1)) {
+        if (typeof other.setSendVisible === "function") other.setSendVisible(false);
+      }
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Follow-up message back into the chat                                */
+  /* ------------------------------------------------------------------ */
+
+  async function waitForIdle(maxMs) {
+    const deadline = Date.now() + (maxMs || IDLE_TIMEOUT_MS);
+    let quietSince = 0;
+    while (Date.now() < deadline) {
+      if (!safeIsStreaming()) {
+        if (!quietSince) quietSince = Date.now();
+        if (Date.now() - quietSince >= 1200) return true;
+      } else {
+        quietSince = 0;
+      }
+      await sleep(450);
+    }
+    return !safeIsStreaming();
+  }
+
+  function sendableResults(ctx) {
+    return ctx.results.filter((result) => result && !["denied", "cancelled"].includes(result.status));
+  }
+
+  function formatFollowUp(results) {
+    const parts = results.map((result, index) => {
+      const lines = [];
+      lines.push(
+        `[ARBITER RESULT ${index + 1}/${results.length}] ` +
+          `status=${statusText(result)} · runtime=${result.runtime || "powershell"}` +
+          (result.sessionId ? ` · session=${result.sessionId}` : "") +
+          (result.code != null ? ` · exit=${result.code}` : "") +
+          (result.durationMs != null ? ` · duration=${Math.round(result.durationMs)}ms` : ""),
+      );
+      lines.push("command:");
+      lines.push(clip(result.command || "", 1600));
+      if (result.stdout) {
+        lines.push("stdout:");
+        lines.push(clip(result.stdout, 6000));
+      }
+      if (result.stderr) {
+        lines.push("stderr:");
+        lines.push(clip(result.stderr, 2200));
+      }
+      if (!result.stdout && !result.stderr) {
+        lines.push(result.error ? "error: " + clip(result.error, 800) : "(no output)");
+      }
+      return lines.join("\n");
+    });
+    return [
+      "[ARBITER AUTO-RESULT] Real output from the user's Windows machine. Do not fabricate results.",
+      "",
+      parts.join("\n\n"),
+      "",
+      "Continue the task using this real output. Do not repeat this message.",
+    ].join("\n");
+  }
+
+  function rememberAutoSend(text) {
+    const now = Date.now();
+    for (const [key, at] of [...recentAutoSends]) {
+      if (now - at > 5 * 60 * 1000) recentAutoSends.delete(key);
+    }
+    recentAutoSends.set(hashText(text), now);
+  }
+
+  async function deliverResults(ctx, mode) {
+    if (ctx.sending) return false;
+    const results = sendableResults(ctx);
+    if (!results.length) {
+      if (hud) hud.toast("There is no executed output to send.", "info");
+      return false;
+    }
+    const message = formatFollowUp(results);
+    const fingerprint = hashText(message);
+    const lastSent = recentAutoSends.get(fingerprint);
+    if (lastSent && Date.now() - lastSent < 120000) {
+      if (hud) hud.toast("This result was already sent.", "info");
+      return true;
+    }
+
+    if (mode === "auto") {
+      const now = Date.now();
+      if (!autoSendWindowStart || now - autoSendWindowStart > AUTO_SEND_WINDOW_MS) {
+        autoSendWindowStart = now;
+        autoSendCount = 0;
+      }
+      if (autoSendCount >= AUTO_SEND_MAX) {
+        if (hud) hud.toast("Auto-send paused for a while to prevent loops. Use the button on the result card.", "warn");
+        return false;
+      }
+    }
+
+    const composer = adapter.getComposer();
+    if (!composer) {
+      if (hud) hud.toast("Could not find the chat composer — use Copy on the result card.", "error");
+      return false;
+    }
+    const existing = adapter.readComposer(composer);
+    if (existing && existing.trim()) {
+      if (hud) {
+        hud.toast(
+          mode === "auto"
+            ? "Auto-send skipped: the composer already has text."
+            : "Clear the composer first, then send the result.",
+          "warn",
+        );
+      }
+      return false;
+    }
+
+    ctx.sending = true;
+    try {
+      const wrote = adapter.setComposerText(composer, message);
+      if (!wrote) {
+        if (hud) hud.toast("Could not place the result in the composer.", "error");
+        return false;
+      }
+      await sleep(120);
+      adapter.submit(composer);
+
+      let retried = false;
+      for (let i = 0; i < 12; i++) {
+        await sleep(350);
+        const current = adapter.readComposer(composer).trim();
+        if (!current) break;
+        if (current !== message.trim() && !current.startsWith(message.slice(0, 80))) break;
+        if (!retried && i >= 4) {
+          retried = true;
+          adapter.submit(composer);
+        }
+      }
+      const left = adapter.readComposer(composer).trim();
+      if (left && left === message.trim()) {
+        if (hud) hud.toast("The message did not send. Use Send result to chat to retry.", "error");
+        return false;
+      }
+
+      rememberAutoSend(message);
+      if (mode === "auto") autoSendCount += 1;
+      ctx.autoSent = true;
+      for (const card of ctx.cards) {
+        if (typeof card.setSendState === "function") card.setSendState("sent");
+      }
+      if (hud) {
+        hud.toast(mode === "auto" ? "Real output sent back to the AI." : "Result sent to the chat.", "success");
+      }
+      return true;
+    } finally {
+      ctx.sending = false;
+    }
+  }
+
+  async function sendResultsForContext(ctx) {
+    if (ctx.sending) return false;
+    await waitForIdle(12000);
+    const ok = await deliverResults(ctx, "manual");
+    if (!ok) revealSendOnLastCard(ctx);
+    return ok;
+  }
+
+  async function finishContext(ctx) {
+    if (!ctx.results.length) return;
+    if (settings.autoSendResults) {
+      await waitForIdle(IDLE_TIMEOUT_MS);
+      const ok = await deliverResults(ctx, "auto");
+      if (!ok) revealSendOnLastCard(ctx);
+    } else {
+      revealSendOnLastCard(ctx);
+      if (hud) hud.toast("Output ready — use Send result to chat on the card.", "info");
+    }
+    if (seenBlocks.size > 1200) {
+      const keys = [...seenBlocks];
+      for (const key of keys.slice(0, keys.length - 800)) seenBlocks.delete(key);
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Agent mode + teaching                                               */
+  /* ------------------------------------------------------------------ */
+
+  async function setAgentMode(enabled) {
+    if (enabled === agentMode) return;
+    if (!enabled) {
+      setAgentModeState(false);
+      haltAll("agent-off");
+      agentModes = { ...agentModes };
+      delete agentModes[conversationKey];
+      const response = await request("agent.set", { key: conversationKey, enabled: false });
+      if (!response.ok && hud) hud.toast(response.error || "Could not update agent mode.", "error");
+      if (hud) hud.toast("Agent mode off. Blocks in new replies are ignored.", "info");
+      return;
+    }
+
+    // Never replay old commands from conversation history.
+    baselineScan();
+    setAgentModeState(true);
+    agentModes = { ...agentModes, [conversationKey]: { enabled: true, updatedAt: Date.now() } };
+    const response = await request("agent.set", { key: conversationKey, enabled: true });
+    if (!response.ok) {
+      setAgentModeState(false);
+      if (hud) hud.toast(response.error || "Could not enable agent mode.", "error");
+      return;
+    }
+    if (!hud) return;
+    hud.toast("Agent mode on. Only ```arbiter blocks are executed.", "success");
+    if (settings.autoTeach) {
+      setTimeout(() => void teachAgent(true), 700);
+    }
+  }
+
+  async function teachAgent(auto) {
+    if (teaching) return;
+    const template = String(settings.agentPromptTemplate || "").trim();
+    if (!template) {
+      if (hud) hud.toast("The agent prompt is empty. Add it in Arbiter settings.", "warn");
+      return;
+    }
+    if (hud) hud.setTeaching(true);
+    teaching = true;
+    try {
+      await waitForIdle(auto ? 18000 : 3000);
+      const composer = adapter.getComposer();
+      if (!composer) {
+        if (hud) hud.toast("Could not find the chat composer on this page.", "error");
+        return;
+      }
+      if (adapter.readComposer(composer).trim()) {
+        if (hud) hud.toast("Composer has a draft — send or clear it, then teach again.", "warn");
+        composer.focus({ preventScroll: true });
+        return;
+      }
+      if (!adapter.setComposerText(composer, template)) {
+        if (hud) hud.toast("Could not load the agent prompt into the composer.", "error");
+        return;
+      }
+      if (!auto) {
+        if (hud) hud.toast("Agent prompt loaded — press Send in the chat.", "success");
+        composer.focus({ preventScroll: true });
+        return;
+      }
+      await sleep(150);
+      adapter.submit(composer);
+      for (let i = 0; i < 14; i++) {
+        await sleep(350);
+        if (!adapter.readComposer(composer).trim()) {
+          if (hud) hud.toast("Agent prompt sent. The AI can now request commands.", "success");
+          return;
+        }
+      }
+      if (hud) hud.toast("Prompt is loaded but not sent — press Send in the chat.", "warn");
+    } finally {
+      teaching = false;
+      if (hud) hud.setTeaching(false);
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* User actions                                                        */
+  /* ------------------------------------------------------------------ */
+
+  async function decide(approvalId, decision, scope) {
+    const response = await request("approval.decision", { approvalId, decision, scope });
+    if (!response.ok) {
+      if (hud) {
+        hud.toast(response.error || "Could not send the decision to the service.", "error");
+        void request("state.get");
+      }
+      return;
+    }
+    if (hud && decision === "deny") hud.toast("Denied. Nothing was executed.", "info");
+  }
+
+  async function cancelRun(requestId) {
+    const response = await request("exec.cancel", { requestId });
+    if (!response.ok) {
+      if (hud) hud.toast(response.error || "Could not cancel the command.", "error");
+      return;
+    }
+    const record = runs.get(requestId);
+    if (record) {
+      record.meta = record.meta || {};
+      record.meta.cancelRequested = true;
+      if (record.ctx) record.ctx.halted = true;
+      if (hud) hud.upsertRun({ ...record.meta, requestId, cancelRequested: true, status: record.status || "running" });
+    }
+    if (hud) hud.toast("Cancel requested.", "info");
+  }
+
+  async function stopSession(sessionId) {
+    if (!sessionId) return;
+    const response = await request("session.request", {
+      action: "session.stop",
+      payload: { sessionId, reason: "Stopped from the HUD" },
+    });
+    if (!response.ok) {
+      if (hud) hud.toast(response.error || "Could not stop the terminal.", "error");
+      return;
+    }
+    if (hud) hud.toast("Stop requested for " + sessionId + ".", "info");
+  }
+
+  async function stopAll() {
+    const active = [...runs.values()].filter(
+      (record) => !record.terminal && ["submitting", "queued", "awaiting_approval", "approved", "running"].includes(record.status),
+    );
+    const activeSessions = [...sessions.values()].filter(
+      (record) =>
+        !record.terminal &&
+        record.sessionId &&
+        ["starting", "awaiting_approval", "approved", "running", "stopping"].includes(record.status),
+    );
+    if (!active.length && !activeSessions.length) {
+      if (hud) hud.toast("Nothing is running right now.", "info");
+      return;
+    }
+    for (const record of active) {
+      if (record.ctx) record.ctx.halted = true;
+      void request("exec.cancel", { requestId: record.requestId });
+    }
+    for (const record of activeSessions) {
+      if (record.ctx) record.ctx.halted = true;
+      void request("session.request", {
+        action: "session.stop",
+        payload: { sessionId: record.sessionId, reason: "Stopped from the HUD" },
+      });
+    }
+    const total = active.length + activeSessions.length;
+    if (hud) hud.toast("Stopping " + total + " item" + (total === 1 ? "" : "s") + "…", "warn");
+  }
+
+  async function setEmergency(engage) {
+    const response = await request("emergency.stop", { engage: Boolean(engage) });
+    if (!response.ok) {
+      if (hud) hud.toast(response.error || "Could not update the emergency stop.", "error");
+      return;
+    }
+    emergency = { ...emergency, engaged: Boolean(engage), reason: engage ? "User pressed emergency stop" : null };
+    if (hud) hud.setEmergency(emergency);
+    if (engage) haltAll("emergency-stop");
+  }
+
+  async function retryConnection() {
+    if (hud) hud.toast("Reconnecting…", "info");
+    await request("retry");
+  }
+
+  async function openControl() {
+    const response = await request("open.control");
+    if (!response.ok) {
+      if (hud) hud.toast(response.error || "Could not open the control panel.", "error");
+    } else if (response.data && response.data.ok === false) {
+      if (hud) hud.toast(response.data.error || "Could not open the control panel.", "error");
+    }
+  }
+
+  async function openOptions() {
+    const response = await request("open.options");
+    if (!response.ok && hud) hud.toast(response.error || "Could not open settings.", "error");
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Navigation + observers                                              */
+  /* ------------------------------------------------------------------ */
+
+  function checkNavigation() {
+    if (location.href === lastHref) return;
+    lastHref = location.href;
+    const nextId = adapter.getConversationId();
+    if (nextId === conversationId) return;
+    conversationId = nextId;
+    conversationKey = adapter.id + "::" + conversationId;
+    candidates.clear();
+    if (port) port.postMessage({ type: "register", site: adapter.id, url: location.href, conversationKey });
+    setAgentModeState(Boolean(agentModes[conversationKey] && agentModes[conversationKey].enabled));
+    setTimeout(() => {
+      baselineScan();
+      scan();
+    }, 900);
+  }
+
+  function startObservers() {
+    const observer = new MutationObserver(() => {
+      if (!agentMode) return;
+      scheduleScan(700);
+    });
+    try {
+      observer.observe(document.body || document.documentElement, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
+    } catch {
+      /* body unavailable; periodic scan still runs */
+    }
+
+    periodicTimer = setInterval(() => {
+      checkNavigation();
+      if (agentMode) scan();
+    }, 2800);
+
+    window.addEventListener("popstate", checkNavigation);
+    window.addEventListener("hashchange", checkNavigation);
+
+    // Establish a baseline before any block can be executed, then again after
+    // late-rendered history and SPA hydration settle.
+    setTimeout(baselineScan, 1400);
+    baselineTimer = setTimeout(() => {
+      baselineScan();
+      if (agentMode) scan();
+    }, 4500);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Boot                                                                */
+  /* ------------------------------------------------------------------ */
+
+  connectPort();
+  startObservers();
+})();

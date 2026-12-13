@@ -1,0 +1,37 @@
+# Dependencies
+node_modules/
+desktop/node_modules/
+
+# Build artifacts
+dist/
+installer/payload/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+*.xpi
+*.msi
+*.exe
+
+# Local runtime data (never commit tokens or audit logs)
+.arbiter/
+*.pid
+*.log
+logs/
+
+# Test output
+tests/tmp/
+coverage/
+.nyc_output/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp
+*~
+
+# Local env
+.env
+.env.*
+*.local

@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Arbiter settings</title>
+    <link rel="stylesheet" href="options.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <header class="topbar">
+        <div class="brand">
+          <span class="mark" aria-hidden="true"><span class="prompt">&gt;</span><span class="cursor">_</span></span>
+          <div class="brand-copy">
+            <h1>Arbiter</h1>
+            <p class="tagline">Human-approved execution for AI</p>
+          </div>
+        </div>
+        <span class="pill" id="connPill" role="status" aria-live="polite">
+          <span class="dot" id="connDot" data-conn="connecting"></span>
+          <span id="connText">Connecting</span>
+        </span>
+        <button class="btn ghost" id="openControlTop" type="button">Control panel</button>
+      </header>
+
+      <main class="page">
+        <div class="page-intro">
+          <p class="eyebrow">Local service settings</p>
+          <h2 class="page-title">Connect a browser to Arbiter</h2>
+          <p class="page-sub">
+            Arbiter runs a local Windows service on <span class="mono">127.0.0.1</span>. This page controls how the
+            extension pairs with it and how it behaves inside AI chat conversations.
+          </p>
+        </div>
+
+        <section class="section" id="pairing" aria-labelledby="pairingTitle">
+          <header class="section-head">
+            <div>
+              <p class="eyebrow">Connection</p>
+              <h3 id="pairingTitle">Pairing</h3>
+              <p class="section-sub">
+                Start Arbiter and open the control panel, then click <strong>Pair browser</strong>. You can also paste
+                the token from <code>%USERPROFILE%\.arbiter\config.json</code>.
+              </p>
+            </div>
+            <span class="saved" id="pairSaved" hidden>Saved</span>
+          </header>
+
+          <div class="card">
+            <div class="status-grid" aria-label="Current connection">
+              <div class="status-row">
+                <span class="status-key">Status</span>
+                <span class="status-value" id="statusValue">Connecting…</span>
+              </div>
+              <div class="status-row">
+                <span class="status-key">Service</span>
+                <span class="status-value mono" id="statusServer">—</span>
+              </div>
+              <div class="status-row">
+                <span class="status-key">Paired</span>
+                <span class="status-value" id="statusPaired">Not yet</span>
+              </div>
+              <div class="status-row" id="statusErrorRow" hidden>
+                <span class="status-key">Problem</span>
+                <span class="status-value bad" id="statusError"></span>
+              </div>
+            </div>
+
+            <form id="pairForm" novalidate>
+              <div class="fields">
+                <div class="field">
+                  <label class="label" for="portInput">Service port</label>
+                  <input
+                    id="portInput"
+                    type="number"
+                    min="1"
+                    max="65535"
+                    step="1"
+                    inputmode="numeric"
+                    value="17373"
+                    autocomplete="off"
+                    spellcheck="false"
+                    aria-describedby="portHint"
+                  />
+                  <span class="hint" id="portHint">Default <span class="mono">17373</span>. Changing it reconnects immediately.</span>
+                </div>
+
+                <div class="field">
+                  <label class="label" for="tokenInput">Pairing token</label>
+                  <span class="input-row">
+                    <input
+                      id="tokenInput"
+                      type="password"
+                      autocomplete="off"
+                      spellcheck="false"
+                      placeholder="Paste the token from the control panel"
+                      aria-describedby="tokenHint"
+                    />
+                    <button class="btn ghost small" id="revealToken" type="button" aria-label="Show pairing token" aria-pressed="false">
+                      Show
+                    </button>
+                  </span>
+                  <span class="hint" id="tokenHint">
+                    Stored in this browser's local storage and never leaves this machine. The control panel shows the same token
+                    under Settings → Pairing.
+                  </span>
+                </div>
+              </div>
+
+              <p class="warn-line">Saving a different port or token reconnects the extension to the service.</p>
+
+              <div class="form-foot">
+                <button class="btn primary" id="pairSubmit" type="submit">Pair now</button>
+                <button class="btn ghost" id="retryBtn" type="button">Retry connection</button>
+                <button class="btn ghost" id="openControl" type="button">Open control panel</button>
+              </div>
+
+              <p class="form-msg" id="pairMsg" role="alert" hidden></p>
+            </form>
+          </div>
+        </section>
+
+        <section class="section" id="behaviour" aria-labelledby="behaviourTitle">
+          <header class="section-head">
+            <div>
+              <p class="eyebrow">Behaviour</p>
+              <h3 id="behaviourTitle">In the conversation</h3>
+              <p class="section-sub">What the extension does around each arbiter command block.</p>
+            </div>
+            <span class="saved" id="behaviourSaved" hidden>Saved</span>
+          </header>
+
+          <form id="behaviourForm" class="card" novalidate>
+            <label class="switch-row">
+              <span class="switch-copy">
+                <span class="switch-title">Send results into the chat</span>
+                <span class="hint" id="autoSendResultsHint">
+                  Posts real command output back as an Arbiter result card and a follow-up message so the AI can continue.
+                </span>
+              </span>
+              <input class="switch" id="autoSendResults" type="checkbox" aria-describedby="autoSendResultsHint" />
+            </label>
+
+            <label class="switch-row">
+              <span class="switch-copy">
+                <span class="switch-title">Desktop notifications</span>
+                <span class="hint" id="notifyHint">
+                  Shows a Windows notification when an approval arrives or a long command finishes while you are away.
+                </span>
+              </span>
+              <input class="switch" id="notify" type="checkbox" aria-describedby="notifyHint" />
+            </label>
+
+            <label class="switch-row">
+              <span class="switch-copy">
+                <span class="switch-title">Teach the agent prompt</span>
+                <span class="hint" id="autoTeachHint">
+                  Adds the arbiter block instructions to a conversation when you enable Agent mode in the in-page HUD.
+                </span>
+              </span>
+              <input class="switch" id="autoTeach" type="checkbox" aria-describedby="autoTeachHint" />
+            </label>
+
+            <div class="form-foot">
+              <button class="btn primary" id="saveBehaviour" type="submit">Save behaviour</button>
+              <span class="hint inline">Toggles apply after saving.</span>
+            </div>
+
+            <p class="form-msg" id="behaviourMsg" role="alert" hidden></p>
+          </form>
+        </section>
+
+        <section class="section" id="agent" aria-labelledby="agentTitle">
+          <header class="section-head">
+            <div>
+              <p class="eyebrow">Prompt</p>
+              <h3 id="agentTitle">Agent prompt</h3>
+              <p class="section-sub">
+                The instructions the extension offers to the AI so it emits <span class="mono">```arbiter</span> blocks
+                instead of raw shell code.
+              </p>
+            </div>
+            <span class="saved" id="promptSaved" hidden>Saved</span>
+          </header>
+
+          <form id="promptForm" class="card" novalidate>
+            <div class="field">
+              <label class="label" for="promptInput">Prompt template</label>
+              <textarea
+                id="promptInput"
+                rows="12"
+                spellcheck="false"
+                aria-describedby="promptHint"
+                placeholder="Loading the default prompt…"
+              ></textarea>
+              <span class="hint" id="promptHint">
+                Keep the fenced <span class="mono">arbiter</span> example intact or the AI may stop producing runnable
+                blocks. The prompt is sent once per conversation.
+              </span>
+            </div>
+
+            <div class="prompt-meta">
+              <span id="promptCount">0 characters</span>
+              <span class="hint inline">Changes apply to new Agent mode sessions.</span>
+            </div>
+
+            <details class="preview">
+              <summary>Preview the default prompt</summary>
+              <pre id="defaultPrompt" tabindex="0"></pre>
+            </details>
+
+            <div class="form-foot">
+              <button class="btn primary" id="savePrompt" type="submit">Save prompt</button>
+              <button class="btn ghost" id="resetPrompt" type="button">Reset to default</button>
+            </div>
+
+            <p class="form-msg" id="promptMsg" role="alert" hidden></p>
+          </form>
+        </section>
+
+        <section class="section" id="about" aria-labelledby="aboutTitle">
+          <header class="section-head">
+            <div>
+              <p class="eyebrow">About</p>
+              <h3 id="aboutTitle">Arbiter browser extension</h3>
+              <p class="section-sub">Everything stays on this machine. The extension only talks to 127.0.0.1.</p>
+            </div>
+          </header>
+
+          <div class="card">
+            <div class="about-grid">
+              <div class="about-row">
+                <span class="status-key">Extension version</span>
+                <span class="mono" id="aboutVersion">—</span>
+              </div>
+              <div class="about-row">
+                <span class="status-key">Service URL</span>
+                <span class="mono" id="serviceUrl">http://127.0.0.1:17373/</span>
+              </div>
+              <div class="about-row">
+                <span class="status-key">Extension ID</span>
+                <span class="mono" id="extensionId">—</span>
+              </div>
+            </div>
+
+            <div class="form-foot">
+              <button class="btn" id="openControlAbout" type="button">Open control panel</button>
+              <button class="btn ghost" id="testNotify" type="button">Send test notification</button>
+              <button class="btn ghost" id="shortcutsBtn" type="button">Add-on shortcuts</button>
+            </div>
+
+            <p class="hint">
+              Approval, execution and emergency stop live in the local control panel and in the popup. This page only
+              stores connection and behaviour preferences.
+            </p>
+          </div>
+        </section>
+      </main>
+
+      <footer class="page-foot">
+        <span>Arbiter <span class="mono" id="footVersion">—</span></span>
+        <span class="foot-sep" aria-hidden="true">·</span>
+        <span>Human-approved execution for AI</span>
+        <span class="spacer"></span>
+        <span class="mono">Protocol v1 · local only</span>
+      </footer>
+    </div>
+
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+    <script src="options.js"></script>
+  </body>
+</html>

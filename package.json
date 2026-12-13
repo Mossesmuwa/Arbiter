@@ -1,0 +1,46 @@
+{
+  "name": "arbiter-local",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Arbiter - human-approved execution for AI. A local Windows execution bridge for AI chat.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Mossesmuwa/Arbiter.git"
+  },
+  "homepage": "https://github.com/Mossesmuwa/Arbiter#readme",
+  "bugs": {
+    "url": "https://github.com/Mossesmuwa/Arbiter/issues"
+  },
+  "keywords": [
+    "ai",
+    "firefox",
+    "powershell",
+    "windows",
+    "mcp",
+    "approval",
+    "terminal",
+    "automation"
+  ],
+  "scripts": {
+    "start": "node src/index.js",
+    "start:bg": "node scripts/start-background.js",
+    "dev": "node --watch src/index.js",
+    "mcp": "node src/mcp/mcp-server.js",
+    "test": "node --test tests/unit.test.js tests/integration.test.js tests/platform-linux.test.js",
+    "test:acceptance": "node scripts/acceptance-test.js",
+    "build:xpi": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-extension.ps1 -Target firefox",
+    "build:chromium": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-extension.ps1 -Target chromium",
+    "build:installer": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-installer.ps1",
+    "build": "npm run build:xpi && npm run build:installer",
+    "install:user": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1",
+    "uninstall:user": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/uninstall.ps1"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

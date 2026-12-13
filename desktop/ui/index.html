@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Arbiter</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      background: radial-gradient(1200px 700px at 50% -10%, #16351f 0%, #0a0f0c 55%, #070907 100%);
+      color: #e7f4ea;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    }
+    .card {
+      width: min(520px, calc(100vw - 48px));
+      padding: 40px;
+      border: 1px solid #24452f;
+      border-radius: 18px;
+      background: linear-gradient(180deg, rgba(20, 36, 26, 0.92), rgba(10, 16, 12, 0.94));
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.5);
+    }
+    .mark {
+      width: 46px;
+      height: 46px;
+      margin-bottom: 22px;
+      border-radius: 13px;
+      background: linear-gradient(135deg, #38e07b, #149a4d);
+      box-shadow: 0 0 32px rgba(56, 224, 123, 0.35);
+    }
+    h1 { margin: 0 0 6px; font-size: 30px; letter-spacing: -0.02em; }
+    .tagline { margin: 0 0 28px; color: #8fb69a; font-size: 14px; }
+    #status { margin: 0 0 18px; font-size: 15px; line-height: 1.5; }
+    .bar {
+      height: 3px;
+      overflow: hidden;
+      border-radius: 999px;
+      background: #1b2a20;
+      margin-bottom: 20px;
+    }
+    .bar span {
+      display: block;
+      width: 40%;
+      height: 100%;
+      border-radius: inherit;
+      background: linear-gradient(90deg, transparent, #38e07b, transparent);
+      animation: slide 1.25s ease-in-out infinite;
+    }
+    @keyframes slide {
+      from { transform: translateX(-100%); }
+      to { transform: translateX(350%); }
+    }
+    .hint { margin: 0; color: #6f8b77; font-size: 12.5px; line-height: 1.6; }
+    code {
+      padding: 1px 5px;
+      border-radius: 5px;
+      background: #122018;
+      color: #a9d8b6;
+      font-family: Consolas, monospace;
+    }
+    button {
+      margin: 0 0 18px;
+      padding: 10px 16px;
+      border: 0;
+      border-radius: 9px;
+      background: #38e07b;
+      color: #06210f;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: #52ef92; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="mark" aria-hidden="true"></div>
+    <h1>Arbiter</h1>
+    <p class="tagline">Human-approved execution for AI.</p>
+    <p id="status" role="status">Connecting to the local service...</p>
+    <div class="bar" aria-hidden="true"><span></span></div>
+    <button id="retry" hidden type="button">Retry connection</button>
+    <p class="hint">
+      The desktop shell needs the Arbiter service on
+      <code>127.0.0.1:17373</code>. Start it from the tray menu or the
+      Start Menu shortcut.
+    </p>
+  </main>
+
+  <script src="main.js"></script>
+</body>
+</html>

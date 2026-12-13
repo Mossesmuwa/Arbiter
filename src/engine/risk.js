@@ -1,0 +1,248 @@
+/**
+ * Command risk analysis.
+ *
+ * This is intentionally conservative: anything unknown is at least medium risk,
+ * and only commands that are provably read-only can be auto-approved when the
+ * user enables that setting. The risk score is advisory for the UI; the approval
+ * gate is enforced by the engine regardless of score.
+ */
+
+const LEVEL_SCORE = { low: 10, medium: 40, high: 70, critical: 95 };
+
+const PATTERNS = [
+  // Critical: disk, boot, firmware, mass destruction.
+  { level: 'critical', tag: 'disk', re: /\bdiskpart(?:\.exe)?\b/i, reason: 'Launches the disk partition tool' },
+  { level: 'critical', tag: 'disk', re: /\bformat(?:\.com)?\s+[a-z]:/i, reason: 'Formats a volume' },
+  { level: 'critical', tag: 'disk', re: /\bformat-volume\b/i, reason: 'Formats a volume' },
+  { level: 'critical', tag: 'disk', re: /\b(?:clear|initialize|clean)-disk\b/i, reason: 'Initializes or wipes a disk' },
+  { level: 'critical', tag: 'disk', re: /\b(?:new|remove|resize)-partition\b/i, reason: 'Changes disk partitions' },
+  { level: 'critical', tag: 'disk', re: /\bcipher(?:\.exe)?\s+\/w\b/i, reason: 'Wipes free space' },
+  { level: 'critical', tag: 'system', re: /\b(?:bcdedit|bootrec|bcdboot)\b/i, reason: 'Changes boot configuration' },
+  { level: 'critical', tag: 'system', re: /\bvssadmin\s+delete\b/i, reason: 'Deletes shadow copies' },
+  { level: 'critical', tag: 'system', re: /\bwbadmin\s+delete\b/i, reason: 'Deletes Windows backups' },
+  { level: 'critical', tag: 'system', re: /\b(?:shutdown|stop-computer|restart-computer)\b/i, reason: 'Shuts down or restarts the PC' },
+  { level: 'critical', tag: 'system', re: /\bremove-item\b[^\n]*(?:c:\\windows|%windir%|system32|program files)/i, reason: 'Deletes Windows system files' },
+  { level: 'critical', tag: 'system', re: /\breg(?:\.exe)?\s+delete\s+[^\n]*hklm/i, reason: 'Deletes machine-wide registry keys' },
+  { level: 'critical', tag: 'security', re: /\b(?:set-mppreference|add-mppreference|remove-mppreference)\b/i, reason: 'Changes Microsoft Defender settings' },
+  { level: 'critical', tag: 'security', re: /\bnetsh\s+(?:advfirewall|firewall)\b/i, reason: 'Changes the Windows firewall' },
+  { level: 'critical', tag: 'security', re: /\b(?:iex|invoke-expression)\b/i, reason: 'Executes dynamically generated code' },
+  { level: 'critical', tag: 'download', re: /\b(?:downloadstring|downloadfile|invoke-webrequest|iwr|curl|wget)\b[^\n|]*\|\s*(?:iex|invoke-expression|bash|sh|powershell)/i, reason: 'Downloads and executes remote code' },
+  { level: 'critical', tag: 'system', re: /\b(?:takeown|icacls)\b[^\n]*(?:c:\\windows|%windir%|system32)/i, reason: 'Changes ownership or ACLs on system files' },
+  { level: 'critical', tag: 'disk', re: /\b(?:chkdsk|defrag)\b[^\n]*\/[fr]/i, reason: 'Modifies a disk' },
+  // PowerShell accepts any unambiguous prefix of -EncodedCommand (-e, -ec, -en, -enco, ...).
+  { level: 'critical', tag: 'security', re: /\b(?:powershell|pwsh)(?:\.exe)?\b[^\n]*?\s-{1,2}(?:e|ec|en|enc|enco|encodedcommand)\b\s+["']?[a-z0-9+/=]{16,}/i, reason: 'Runs a base64-encoded command' },
+  { level: 'critical', tag: 'security', re: /\s-{1,2}(?:en|enc|enco|encodedcommand)\b\s+["']?[a-z0-9+/=]{16,}/i, reason: 'Runs a base64-encoded command' },
+  { level: 'critical', tag: 'security', re: /\bfrombase64string\b|\bbase64\s*-d\b/i, reason: 'Decodes hidden code' },
+  { level: 'critical', tag: 'security', re: /\b(?:mimikatz|sekurlsa|lsass(?:\.exe)?|procdump[^\n]*lsass|ntds\.dit|reg\s+save[^\n]*hklm\\(?:sam|system|security))\b/i, reason: 'Attempts to access credentials' },
+  { level: 'critical', tag: 'security', re: /\b(?:wevtutil\s+cl|clear-eventlog|clear-event-log)\b/i, reason: 'Clears Windows event logs' },
+  { level: 'critical', tag: 'security', re: /\b(?:vssadmin|wbadmin)\b[^\n]*(?:delete|resize)\b/i, reason: 'Deletes backups or shadow copies' },
+  { level: 'critical', tag: 'security', re: /\b(?:disable|set)-(?:windowsoptionalfeature|windowsfeature)\b/i, reason: 'Disables Windows features' },
+  { level: 'critical', tag: 'security', re: /\b(?:slmgr(?:\.vbs)?|reagentc)\b/i, reason: 'Changes Windows activation or recovery' },
+  { level: 'critical', tag: 'delete', re: /\b(?:remove-item|rm|del|erase|rd|rmdir)\b[^\n]*(?:-recurse[^\n]*-force|-rf|-fr|\/s)\b[^\n]*(?:[a-z]:\\\s*$|[a-z]:\\(\*|\.)|\$env:(?:systemroot|windir|programfiles))/i, reason: 'Mass-deletes a drive or system folder' },
+  { level: 'critical', tag: 'delete', re: /^(?:rm\s+-rf\s+\/(?:\s|$)|\s*:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;?\s*:)/i, reason: 'Destructive shell command' },
+  { level: 'critical', tag: 'system', re: /\b(?:fsutil)\b[^\n]*(?:deletejournal|setzerodata|usn)\b/i, reason: 'Modifies filesystem internals' },
+  { level: 'critical', tag: 'privilege', re: /\b(?:psexec|paexec)\b/i, reason: 'Runs code on another machine or session' },
+
+  // High: destructive, privileged, or persistent changes.
+  { level: 'high', tag: 'delete', re: /\bremove-item\b/i, reason: 'Removes files or folders' },
+  { level: 'high', tag: 'delete', re: /\b(?:rm|del|erase|rmdir|rd)(?:\.exe)?\b\s+(?:[^\n]*\s)?(?:\/[a-z]*[fsq]|-r|-f|--recursive|--force)/i, reason: 'Force-deletes files or folders' },
+  { level: 'high', tag: 'delete', re: /\b(?:rm|rmdir|rd)(?:\.exe)?\s+-[a-z]*r[a-z]*/i, reason: 'Recursively deletes files or folders' },
+  { level: 'high', tag: 'delete', re: /\bgit\s+(?:reset\s+--hard|clean\s+-[a-z]*f)/i, reason: 'Discards uncommitted work' },
+  { level: 'high', tag: 'delete', re: /\bfind\b[^\n]*\s-(?:exec|execdir|ok|okdir|delete)\b/i, reason: 'Runs commands or deletes files through find' },
+  { level: 'high', tag: 'registry', re: /\breg(?:\.exe)?\s+(?:add|delete|import|load)\b/i, reason: 'Changes the registry' },
+  { level: 'high', tag: 'service', re: /\bsc(?:\.exe)?\s+(?:create|config|delete|stop|start|pause|continue)\b/i, reason: 'Changes a Windows service' },
+  { level: 'high', tag: 'service', re: /\b(?:schtasks|at)(?:\.exe)?\s+\/(?:create|delete|change|run)\b/i, reason: 'Changes scheduled tasks' },
+  { level: 'high', tag: 'process', re: /\b(?:taskkill|stop-process|kill)(?:\.exe)?\b/i, reason: 'Terminates processes' },
+  { level: 'high', tag: 'process', re: /\bstart-process\b[^\n]*-verb\s+runas/i, reason: 'Runs a process elevated' },
+  { level: 'high', tag: 'privilege', re: /\b(?:runas|sudo)\b/i, reason: 'Runs with elevated privileges' },
+  { level: 'high', tag: 'security', re: /\bset-executionpolicy\b/i, reason: 'Changes the PowerShell execution policy' },
+  { level: 'high', tag: 'system', re: /\b(?:net\s+user|net\s+localgroup|net\s+share)\b/i, reason: 'Changes users, groups, or shares' },
+  { level: 'high', tag: 'system', re: /\b(?:wmic|get-wmiobject|get-ciminstance)\b[^\n]*(?:delete|create|set)\b/i, reason: 'Changes WMI/CIM state' },
+  { level: 'high', tag: 'package', re: /\b(?:npm|pnpm|yarn)\s+(?:publish|unpublish)\b/i, reason: 'Publishes packages' },
+  { level: 'high', tag: 'package', re: /\b(?:pip|pip3)\s+uninstall\b/i, reason: 'Uninstalls Python packages' },
+  { level: 'high', tag: 'package', re: /\b(?:winget|choco|scoop)\s+(?:uninstall|remove)\b/i, reason: 'Uninstalls software' },
+  { level: 'high', tag: 'persistence', re: /\breg(?:\.exe)?\s+add\b[^\n]*\\(?:run|runonce|winlogon|services)\b/i, reason: 'Adds a startup or service registry entry' },
+  { level: 'high', tag: 'persistence', re: /\b(?:new-itemproperty|set-itemproperty)\b[^\n]*(?:hklm:|hkey_local_machine)[^\n]*(?:run|services|winlogon)/i, reason: 'Changes machine-wide startup settings' },
+  { level: 'high', tag: 'persistence', re: /\b(?:set-content|add-content|out-file)\b[^\n]*(?:\$profile|startup|shell:startup)/i, reason: 'Writes a shell profile or startup file' },
+  { level: 'high', tag: 'security', re: /\b(?:new-localuser|add-localgroupmember|net\s+localgroup)\b/i, reason: 'Creates users or changes group membership' },
+  { level: 'high', tag: 'security', re: /\b(?:set-executionpolicy|enable-psremoting|winrm\s+(?:set|create)|set-item[^\n]*wsman)/i, reason: 'Changes execution or remote management policy' },
+  { level: 'high', tag: 'security', re: /\b(?:new-netfirewallrule|set-netfirewallrule|remove-netfirewallrule|enable-netfirewallrule|disable-netfirewallrule)\b/i, reason: 'Changes firewall rules' },
+  { level: 'high', tag: 'system', re: /\b(?:set-dnsclientserveraddress|netsh\s+interface\s+portproxy|route\s+(?:add|delete)|arp\s+-[ds])\b/i, reason: 'Changes network configuration' },
+  { level: 'high', tag: 'system', re: /\b(?:powercfg|bcdedit|reagentc|dism)\b/i, reason: 'Changes system configuration' },
+  { level: 'high', tag: 'process', re: /\b(?:wmic|get-ciminstance|invoke-cimmethod)\b[^\n]*(?:terminate|delete|create|set|call)\b/i, reason: 'Changes WMI/CIM state' },
+  { level: 'high', tag: 'privilege', re: /\b(?:psexec|invoke-command\s+-computername|enter-pssession)\b/i, reason: 'Runs code remotely' },
+  { level: 'high', tag: 'security', re: /\b(?:takeown|icacls)\b/i, reason: 'Changes file ownership or permissions' },
+  { level: 'high', tag: 'security', re: /\b(?:attrib)\b[^\n]*[+]s\b[^\n]*[+]h\b/i, reason: 'Hides files from normal view' },
+  { level: 'high', tag: 'package', re: /\b(?:install-module|install-script)\b/i, reason: 'Installs PowerShell code from a repository' },
+  { level: 'high', tag: 'network', re: /\b(?:netsh\s+wlan|netsh\s+interface|new-netipaddress|set-netipaddress)\b/i, reason: 'Changes wireless or IP configuration' },
+
+  // High: inline code execution escapes; these can never be auto-approved.
+  { level: 'high', tag: 'code', re: /\bnode(?:\.exe)?\s+(?:-e|--eval|-p|--print)\b/i, reason: 'Runs inline Node.js code' },
+  { level: 'high', tag: 'code', re: /\b(?:python|python3|py)(?:\.exe)?\s+-c\b/i, reason: 'Runs inline Python code' },
+  { level: 'high', tag: 'code', re: /\b(?:powershell|pwsh)(?:\.exe)?\b[^\n]*\s-(?:c|command)\b/i, reason: 'Runs an inline PowerShell command string' },
+
+  // Medium: writes, network access, installs, process creation.
+  { level: 'medium', tag: 'write', re: /\b(?:set-content|add-content|clear-content|clear-item|clear-itemproperty|clear-recyclebin|out-file|set-item|set-itemproperty|new-itemproperty|remove-itemproperty)\b/i, reason: 'Writes or modifies data' },
+  { level: 'medium', tag: 'write', re: /\b(?:new-item|copy-item|move-item|rename-item|mkdir|md|touch|tee-object|tee)\b/i, reason: 'Creates or moves files' },
+  { level: 'medium', tag: 'write', re: /(?:^|[^>])>{1,2}(?!>)/i, reason: 'Redirects output to a file' },
+  { level: 'medium', tag: 'package', re: /\b(?:npm|pnpm|yarn)\s+(?:install|add|remove|uninstall|update|upgrade|ci)\b/i, reason: 'Changes Node.js packages' },
+  { level: 'medium', tag: 'package', re: /\b(?:pip|pip3)\s+(?:install|download|wheel)\b/i, reason: 'Changes Python packages' },
+  { level: 'medium', tag: 'package', re: /\b(?:winget|choco|scoop)\s+(?:install|upgrade|update)\b/i, reason: 'Installs or updates software' },
+  { level: 'medium', tag: 'network', re: /\b(?:invoke-webrequest|invoke-restmethod|iwr|irm|start-bitstransfer|curl|wget)\b/i, reason: 'Uses the network' },
+  { level: 'medium', tag: 'network', re: /\bgit\s+(?:clone|pull|push|fetch|submodule)\b/i, reason: 'Uses the network or remote Git' },
+  { level: 'medium', tag: 'write', re: /\bgit\s+branch\s+(?:-[dDmMcCf]\b|--(?:delete|move|copy|force|set-upstream-to|edit-description))/i, reason: 'Changes Git branches' },
+  { level: 'medium', tag: 'write', re: /\bgit\s+remote\s+(?:add|remove|rm|rename|set-url|set-head|prune)\b/i, reason: 'Changes Git remotes' },
+  { level: 'medium', tag: 'code', re: /\[[a-z_][\w.]*\]\s*::/i, reason: 'Calls .NET APIs directly' },
+  { level: 'medium', tag: 'network', re: /\b(?:ssh|scp|sftp|ftp|telnet)\b/i, reason: 'Opens a remote connection' },
+  { level: 'medium', tag: 'process', re: /\b(?:start-process|start-job|start-threadjob|start-jobs)\b/i, reason: 'Starts a new process or job' },
+  { level: 'medium', tag: 'process', re: /\b(?:stop-job|remove-job|suspend-job)\b/i, reason: 'Changes running jobs' },
+  { level: 'medium', tag: 'write', re: /\b(?:set-location|push-location|pop-location)\b/i, reason: 'Changes the working location' },
+  { level: 'medium', tag: 'write', re: /\b(?:new-service|set-service|start-service|stop-service|restart-service)\b/i, reason: 'Changes service state' },
+  { level: 'medium', tag: 'write', re: /\b(?:enable|disable)-(?:windowsoptionalfeature|psremoting|scheduledtask|netfirewallrule)\b/i, reason: 'Changes Windows features or rules' },
+  { level: 'medium', tag: 'write', re: /\b(?:set-clipboard|add-type|new-object\s+system\.net\.webclient)\b/i, reason: 'Changes clipboard state or loads .NET code' },
+  { level: 'medium', tag: 'process', re: /\b(?:wsl|docker|podman|vagrant)\b/i, reason: 'Runs a container or subsystem command' },
+  { level: 'medium', tag: 'network', re: /\b(?:npx|uvx|bunx)\b/i, reason: 'Downloads and runs a package' },
+];
+
+const SECRET_PATTERNS = [
+  /\b(?:password|passwd|pwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|client[_-]?secret)\b\s*[:=]\s*['"]?[^\s'"]{6,}/i,
+  /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b/,
+  /\bsk-[A-Za-z0-9_-]{20,}\b/,
+  /\bAKIA[0-9A-Z]{16}\b/,
+  /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/,
+  /-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----/,
+  /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/,
+];
+
+export function containsSecrets(command) {
+  const text = String(command ?? '');
+  return SECRET_PATTERNS.some((re) => re.test(text));
+}
+
+const READ_ONLY_POWERSHELL = /^(?:get|test|measure|select|where|foreach|sort|group|compare|resolve|convertto|convertfrom|format|out-string|write-output|write-host|write-verbose|write-debug|write-information|start-sleep|wait-process|show|find|search|read|split|join-prefix)\b/i;
+
+const READ_ONLY_NATIVE = [
+  /^(?:dir|ls|pwd|cd|chdir|where|where\.exe|which|type|cat|head|tail|more|findstr|find|echo|hostname|whoami|systeminfo|ipconfig|ping|nslookup|tracert|pathping|tasklist|netstat|getmac|ver|vol|set|cls)\b/i,
+  /^git\s+(?:status|diff|log|show|branch|remote|rev-parse|describe|blame|ls-files|ls-tree|config\s+--get)\b/i,
+  /^node\s+(?:--version|-v)$/i,
+  /^npm\s+(?:--version|-v|list|ls|view|info|outdated)\b/i,
+  /^(?:python|python3|py)\s+(?:--version|-v)$/i,
+  /^(?:pip|pip3)\s+(?:list|show|freeze|--version|-v)\b/i,
+  /^dotnet\s+(?:--info|--version|--list-sdks|--list-runtimes)\b/i,
+  /^winget\s+(?:list|search|show|--version)\b/i,
+  /^(?:code|code-insiders)\s+--version$/i,
+  /^arp\s+-a$/i,
+  /^route\s+print$/i,
+  /^date\s+\/t$/i,
+  /^time\s+\/t$/i,
+];
+
+function splitSegments(command) {
+  return command
+    .split(/(?:;|&&|\|\||\||\r?\n)/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+function stripAssignment(segment) {
+  return segment.replace(/^(?:\[[^\]]+\]\s*)?\$[A-Za-z_][A-Za-z0-9_]*\s*=\s*/, '').trim();
+}
+
+function firstToken(segment) {
+  const match = stripAssignment(segment).match(/^[^\s|;&]+/);
+  return match ? match[0] : '';
+}
+
+function isReadOnlySegment(segment) {
+  const cleaned = stripAssignment(segment);
+  if (!cleaned) return true;
+  if (/>/.test(cleaned)) return false;
+  if (/^(?:&\s*|\$\()/.test(cleaned)) return false;
+  if (/\[[A-Za-z_][\w.]*\]\s*::/.test(cleaned)) return false;
+  if (/(?:^|\s)&\s*\S/.test(cleaned)) return false;
+  const token = firstToken(cleaned);
+  if (!token) return false;
+  if (READ_ONLY_POWERSHELL.test(token)) return true;
+  if (READ_ONLY_NATIVE.some((re) => re.test(cleaned))) return true;
+  return false;
+}
+
+export function analyzeCommand(command, runtime = 'powershell') {
+  const text = String(command ?? '').trim();
+  const reasons = [];
+  const tags = new Set();
+  let level = 'low';
+
+  const add = (nextLevel, tag, reason) => {
+    if (LEVEL_SCORE[nextLevel] > LEVEL_SCORE[level]) level = nextLevel;
+    if (tag) tags.add(tag);
+    if (reason && !reasons.includes(reason)) reasons.push(reason);
+  };
+
+  if (!text) {
+    return {
+      level: 'low',
+      score: 0,
+      readOnly: true,
+      reasons: ['Empty command'],
+      tags: [],
+      runtime,
+    };
+  }
+
+  if (runtime === 'node' || runtime === 'python') {
+    return {
+      level: 'high',
+      score: 80,
+      readOnly: false,
+      reasons: [`Runs arbitrary ${runtime === 'node' ? 'Node.js' : 'Python'} code`],
+      tags: ['code'],
+      runtime,
+    };
+  }
+
+  for (const rule of PATTERNS) {
+    if (rule.re.test(text)) add(rule.level, rule.tag, rule.reason);
+  }
+
+  if (containsSecrets(text)) {
+    add('medium', 'secret', 'Command may contain a credential or API key; it is redacted from logs');
+  }
+
+  const segments = splitSegments(text);
+  const allReadOnly = segments.length > 0 && segments.every(isReadOnlySegment);
+  if (allReadOnly && tags.size === 0) {
+    add('low', 'read', 'Known read-only command');
+  } else if (tags.size === 0) {
+    add('medium', 'unknown', 'Command is not a known read-only pattern');
+  }
+
+  if (runtime === 'cmd') {
+    // cmd is harder to reason about; never treat it as auto-approvable read-only.
+    if (level === 'low') add('medium', 'cmd', 'Batch commands are not auto-approved');
+    return {
+      level,
+      score: Math.min(100, LEVEL_SCORE[level] + Math.min(15, reasons.length * 3)),
+      readOnly: false,
+      reasons: reasons.slice(0, 6),
+      tags: [...tags],
+      runtime,
+    };
+  }
+
+  const readOnly = allReadOnly && tags.size === 1 && tags.has('read') && level === 'low';
+  if (!readOnly && tags.has('read') && tags.size === 1) tags.delete('read');
+
+  return {
+    level,
+    score: Math.min(100, LEVEL_SCORE[level] + Math.min(15, Math.max(0, reasons.length - 1) * 3)),
+    readOnly,
+    reasons: reasons.slice(0, 6),
+    tags: [...tags],
+    runtime,
+  };
+}
+
+export function riskBadge(level) {
+  return ['low', 'medium', 'high', 'critical'].includes(level) ? level : 'medium';
+}
