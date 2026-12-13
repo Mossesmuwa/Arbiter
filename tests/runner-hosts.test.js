@@ -46,7 +46,9 @@ test('privilege: successful and failed probes never throw', async () => {
   const current = await detectPrivilege();
   // An unsupported platform still has to produce a complete, conservative result.
   const other = await detectPrivilege({ platform: 'plan9' });
-  assert.equal(other.current, 'medium');
+  // Unspecialized platforms are conservative, but a real root user is still reported as such.
+  const isRoot = typeof process.getuid === 'function' && process.getuid() === 0;
+  assert.equal(other.current, isRoot ? 'high' : 'medium');
   assert.equal(other.can_elevate, false);
   assert.equal(other.sid, null);
   assert.ok(other.notes.length > 0);

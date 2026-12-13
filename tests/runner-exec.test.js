@@ -43,7 +43,8 @@ const SHELLS = IS_WIN
   : hasCommand('bash') ? ['bash'] : [];
 
 function commandFor(shell, text) {
-  return shell === 'cmd' ? `echo ${text}` : `Write-Output ${text}`;
+  // `echo` is valid in both cmd and bash; only PowerShell needs Write-Output.
+  return shell === 'powershell' ? `Write-Output ${text}` : `echo ${text}`;
 }
 
 function pwdCommand(shell) {
