@@ -6,8 +6,8 @@ protocol on `/ws`; both are served by the same service and authenticated with
 the same pairing token.
 
 Everything below is explicit: every request has a ULID `request_id`, every
-reply echoes it, every failure is a stable `code`, and every execution reports
-how it ended.
+reply echoes it and carries a ULID `trace_id`, every failure is a stable
+`code`, and every execution reports how it ended.
 
 ## Handshake
 
@@ -23,7 +23,8 @@ Reply:
   "os":"windows/10.0.26100","arch":"amd64","shells":["powershell","cmd"],
   "pty":false,"stdin":true,"elevation":{"current":"medium","can_elevate":true},
   "limits":{"max_output_bytes":1048576,"max_timeout_ms":3600000},
-  "features":["stream","spill","transfer","signals","snapshot","dry_run","foreign_hosts","metrics"]}}
+  "features":["stream","spill","transfer","signals","snapshot","dry_run",
+    "foreign_hosts","metrics","tracing","health"]}}
 ```
 
 The runner accepts only protocol major `1`. Unknown majors get
@@ -84,6 +85,20 @@ Stream frames:
 captured output; `exec.wait` `{exec_id,timeout_ms}` blocks until exit and
 `exec.list` lists recent execs.
 
+### Linux
+
+- Shells are discovered through `PATH` (`bash`, `sh`, `zsh`) rather than
+  hard-coded prefixes, so `/usr/local/bin`, Homebrew, and Nix installs are
+  honoured. `bash` is preferred, then `sh`.
+- `bash` and `zsh` start as login shells (`-l`). `sh` is spawned without `-l`,
+  because `dash` and `busybox sh` do not support it portably.
+- `access:"read"` applies a POSIX read-only allowlist and fails closed on
+  write-capable flags: `find -delete`/`-exec`, `sort`/`tree -o`, `date -s`,
+  `hostname -F`, `git branch`/`git remote` mutations, and `--output` in
+  general are denied even when the tool is otherwise read-only.
+- A lone `cd`/`Set-Location` updates the reported session `cwd`. Compound
+  moves (`cd /tmp && make`) are not guessed at, because either side may fail.
+
 ## stdin, signals, cancellation
 
 ```json
@@ -128,6 +143,41 @@ SHA-256 and atomically renames the partial file. `transfer.manifest` accepts
   before approval.
 - Privilege is reported in the handshake and per exec (`elevation`), never
   inferred.
+
+## Tracing and health
+
+One request is one trace. Every reply carries a ULID `trace_id` alongside
+`request_id`:
+
+```json
+{"op":"heartbeat.ok","request_id":"01J...","trace_id":"01J...","time":"..."}
+```
+
+The runner keeps a bounded in-process ring buffer of trace records
+(`span.start`, `span.end`, and `event`), each with a monotonic `seq`, the
+`trace_id`/`span_id`, its `op` or `event` name, and a timestamp. Records are
+sanitised before they enter the ring, so every record is safe to
+`JSON.stringify`.
+
+- `trace.list` `{since,limit,trace_id}` → `{op:"trace.list",events,
+  next_since,dropped}` returns records oldest-first so a client can replay a
+  trace from the beginning. `since` is exclusive and `next_since` is the last
+  returned `seq` (or `since` when nothing matched), so polling is
+  `{since: next_since}`. `dropped` is cumulative, not a per-page delta.
+  `trace_id` filters to a single trace.
+- `trace.clear` → `{op:"trace.clear",cleared:true}` empties the ring. `seq` is
+  never reused, not even after a clear.
+- `health.get` → `{op:"health.get",health}` where `health` is
+  `{ok,reasons[],disk,processes,uptime_ms,memory,sessions,execs,running}`. It
+  probes free disk space, process count, and runner RSS. `reasons` contains a
+  stable string for each failed check: `low-disk`, `too-many-processes`,
+  `high-memory`. When a probe cannot answer, the value is reported as
+  unavailable (`count:null`, `method:"unavailable"`, an `error` on a volume)
+  and is **not** treated as unhealthy: an unknown process count never makes
+  `ok` false.
+
+Both are advertised in `hello`/`capabilities` `features` as `tracing` and
+`health`.
 
 ## Hosts
 

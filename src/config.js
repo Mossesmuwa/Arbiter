@@ -77,7 +77,7 @@ function safeName(value, fallback = 'project') {
 }
 
 function normalizeRoots(values) {
-  if (!Array.isArray(values)) return [os.homedir()];
+  if (!Array.isArray(values)) return [];
   const seen = new Set();
   const roots = [];
   for (const value of values) {
@@ -89,7 +89,7 @@ function normalizeRoots(values) {
     seen.add(key);
     roots.push(expanded);
   }
-  return roots.length ? roots : [os.homedir()];
+  return roots;
 }
 
 function normalizeProjects(values) {
@@ -222,7 +222,7 @@ export class Config {
   constructor({ dataDir = defaultDataDir() } = {}) {
     this.dir = path.resolve(dataDir);
     this.file = path.join(this.dir, 'config.json');
-    this.data = { ...DEFAULTS, allowedRoots: [os.homedir()] };
+    this.data = { ...DEFAULTS };
     this.overrides = {};
   }
 
@@ -373,7 +373,6 @@ export class Config {
 
     if (patch.allowedRoots !== undefined) {
       const roots = normalizeRoots(patch.allowedRoots);
-      if (!roots.length) throw new Error('At least one allowed root is required');
       next.allowedRoots = roots;
       changed = true;
     }

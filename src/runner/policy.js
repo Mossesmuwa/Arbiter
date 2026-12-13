@@ -38,6 +38,7 @@ function runtimeFor(shell) {
   if (name === 'cmd' || name === 'cmd.exe' || name === 'batch') return 'cmd';
   if (name === 'node' || name === 'nodejs') return 'node';
   if (name === 'python' || name === 'python3' || name === 'py') return 'python';
+  if (name === 'bash' || name === 'sh' || name === 'zsh' || name === 'dash' || name === 'ash') return 'bash';
   return 'powershell';
 }
 

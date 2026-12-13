@@ -11,6 +11,7 @@
   const $ = (id) => document.getElementById(id);
 
   const POLL_MS = 1200;
+  const EXTENSION_ENABLED_KEY = "arbiter.extensionEnabled";
   const TERMINAL = new Set(["done", "error", "denied", "cancelled"]);
   const RUNNING = new Set(["submitting", "queued", "approved", "running"]);
 
@@ -34,6 +35,9 @@
   };
 
   const ui = {
+    activationTitle: $("activationTitle"),
+    activationHint: $("activationHint"),
+    activationToggle: $("activationToggle"),
     connPill: $("connPill"),
     connDot: $("connDot"),
     connText: $("connText"),
@@ -81,6 +85,7 @@
   };
 
   let state = null;
+  let extensionEnabled = false;
   let port = null;
   let portSeq = 0;
   const portPending = new Map();
@@ -233,6 +238,7 @@
   /* ------------------------------------------------------------------ */
 
   function render() {
+    renderActivation();
     const hasState = Boolean(state);
     const hasToken = Boolean(state && state.settings && state.settings.hasToken);
     const authError = state && state.authError ? state.authError : null;
@@ -254,6 +260,18 @@
     renderEmpty(connected);
     renderFooter();
     updateElapsed();
+  }
+
+  function renderActivation() {
+    ui.activationToggle.setAttribute("aria-checked", extensionEnabled ? "true" : "false");
+    ui.activationToggle.setAttribute(
+      "aria-label",
+      extensionEnabled ? "Disable Arbiter on chat pages" : "Enable Arbiter on chat pages",
+    );
+    ui.activationTitle.textContent = extensionEnabled ? "Arbiter is on" : "Arbiter is off";
+    ui.activationHint.textContent = extensionEnabled
+      ? "Enabled on pages you open or reload. Reload open pages to activate it."
+      : "Disabled on pages you open or reload. Reload open pages to hide the HUD.";
   }
 
   function renderPairing(hasState, hasToken, authError, port) {
@@ -432,11 +450,12 @@
     approve.type = "button";
     approve.dataset.act = "approve";
     approve.disabled = busy;
-    const session = node("button", "btn ghost small", "Session");
+    const session = node("button", "btn ghost small", "For 12h");
     session.type = "button";
     session.dataset.act = "session";
     session.disabled = busy;
-    session.title = "Approve this exact action until the service restarts";
+    session.title = "Approve this exact command or file target for up to 12 hours; restarting Arbiter clears it";
+    session.setAttribute("aria-label", "Approve this exact command or file target for up to 12 hours; restarting Arbiter clears it");
     const deny = node("button", "btn deny small", "Deny");
     deny.type = "button";
     deny.dataset.act = "deny";
@@ -633,6 +652,40 @@
     void poll();
   }
 
+  async function toggleExtension() {
+    ui.activationToggle.disabled = true;
+    try {
+      extensionEnabled = !extensionEnabled;
+      await api.storage.local.set({ [EXTENSION_ENABLED_KEY]: extensionEnabled });
+      renderActivation();
+      toast(
+        extensionEnabled
+          ? "Arbiter enabled. Open or reload a chat page to activate it."
+          : "Arbiter disabled for pages you open or reload.",
+        "success",
+      );
+    } catch (error) {
+      extensionEnabled = !extensionEnabled;
+      renderActivation();
+      toast("Could not save the activation setting: " + String(error && error.message ? error.message : error), "error");
+    } finally {
+      ui.activationToggle.disabled = false;
+    }
+  }
+
+  async function loadExtensionSetting() {
+    try {
+      const stored = await api.storage.local.get([EXTENSION_ENABLED_KEY]);
+      extensionEnabled = Boolean(stored && stored[EXTENSION_ENABLED_KEY] === true);
+      renderActivation();
+      ui.activationToggle.disabled = false;
+    } catch (error) {
+      ui.activationTitle.textContent = "Activation unavailable";
+      ui.activationHint.textContent = "Could not read the extension setting.";
+      toast("Could not read the activation setting: " + String(error && error.message ? error.message : error), "error");
+    }
+  }
+
   function openSettings() {
     if (api.runtime.openOptionsPage) {
       api.runtime.openOptionsPage().catch(() => {});
@@ -645,6 +698,7 @@
   /* ------------------------------------------------------------------ */
 
   ui.pairForm.addEventListener("submit", (event) => void handlePair(event));
+  ui.activationToggle.addEventListener("click", () => void toggleExtension());
 
   ui.pairReveal.addEventListener("click", () => {
     const show = ui.pairToken.type === "password";
@@ -704,6 +758,7 @@
     }
   }
 
+  void loadExtensionSetting();
   void poll();
   pollTimer = setInterval(() => void poll(), POLL_MS);
   tickTimer = setInterval(updateElapsed, 1000);

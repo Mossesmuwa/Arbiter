@@ -2,6 +2,16 @@
 
 All notable changes to Arbiter are documented here. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Improved
+
+- Risk scoring now catches short PowerShell encoded-command attempts, common nested-shell wrappers, and `cmd` deletes aimed at Windows system directories.
+- First-run guidance no longer describes the service as ready while the connection is unavailable.
+- Fresh installs start with no allowed folders; choose a project explicitly before Arbiter can browse files or run commands. Existing configured roots are preserved.
+- Removing the final allowed root now cleanly disables workspace access, and the dashboard explains what to do next.
+- Package metadata now describes Arbiter as a local execution bridge rather than Windows-only.
+
 ## 0.1.0 — 2026-12-13
 
 Initial public release. **Windows 10/11 is the reference platform.** A Linux
@@ -62,6 +72,8 @@ Arbiter connects AI chat to a local Node.js service so an AI can propose PowerSh
 - Structured output fidelity: UTF-8 pinned, byte-accurate truncation with spill files, ranged `read`, and binary base64 encoding.
 - Resumable `put`/`get` transfers with chunked frames, SHA-256 verification, atomic rename, and directory manifests with include/exclude filters.
 - Append-only, hash-chained runner audit log with replay and tamper verification; bounded per-op latency/error metrics and a health probe.
+- Runner observability: a bounded in-process trace ring buffer with oldest-first replay (`trace.list`/`trace.clear`), a ULID `trace_id` on every reply, and idempotent spans; `health.get` probes disk free space, process count, uptime, and RSS, reporting stable `low-disk`/`too-many-processes`/`high-memory` reasons, and treats an unanswerable process probe as unavailable rather than unhealthy.
+- Linux: runner shells are discovered through `PATH` (`bash` preferred, then `sh`, with `zsh` also detected) instead of fixed prefixes, `sh` is spawned without `-l` so `dash`/`busybox` work, and `access:"read"` applies a POSIX read-only allowlist that fails closed on write-capable flags such as `find -delete`/`-exec`, `sort`/`tree -o`, `date -s`, `hostname -F`, `git branch`/`remote` mutations, and `--output`.
 - Policy profiles (allow/deny, regex or substring), read-only exec access, critical-command blocking, secret redaction, provenance marking, and per-exec dry-run reports.
 - Host registry with `local` and `ssh` adapters, tag/name selectors, bounded fan-out, and per-host success or failure. `winrm`/`serial` require a `proxyCommand`.
 - Truthful privilege reporting (Windows integrity/user SID, Linux root/sudo) and honest sandbox capability reporting; no claim of enforcement that is not present.

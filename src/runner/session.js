@@ -8,14 +8,61 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { RunnerError } from './errors.js';
 import { ulid } from './ids.js';
 
 const DEFAULT_GRACE_MS = 5_000;
-const POSIX_SHELLS = new Set(['bash']);
+const POSIX_SHELLS = new Set(['bash', 'sh', 'zsh']);
 const WINDOWS_SHELLS = new Set(['powershell', 'pwsh', 'cmd']);
+
+/** Resolve an executable through PATH (honouring PATHEXT on Windows). */
+export function findExecutable(name, platform = process.platform) {
+  const exts = platform === 'win32'
+    ? (process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean)
+    : [''];
+  const dirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  for (const dir of dirs) {
+    for (const ext of exts) {
+      try {
+        const candidate = path.join(dir, ext ? `${name}${ext.toLowerCase()}` : name);
+        if (fs.statSync(candidate).isFile()) return candidate;
+      } catch {
+        /* keep looking */
+      }
+    }
+  }
+  return null;
+}
+
+/** Shells that actually exist on this host, in preference order. */
+export function availableShells(platform = process.platform) {
+  if (platform === 'win32') {
+    const shells = [];
+    const systemRoot = process.env.SystemRoot || 'C:\\Windows';
+    const exists = (file) => {
+      try {
+        return fs.statSync(file).isFile();
+      } catch {
+        return false;
+      }
+    };
+    if (exists(path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'))) {
+      shells.push('powershell');
+    }
+    if (exists(path.join(systemRoot, 'System32', 'cmd.exe'))) shells.push('cmd');
+    if (
+      process.env.PWSH ||
+      findExecutable('pwsh', platform) ||
+      exists(path.join(process.env.ProgramFiles || 'C:\\Program Files', 'PowerShell', '7', 'pwsh.exe'))
+    ) {
+      shells.push('pwsh');
+    }
+    return shells;
+  }
+  return ['bash', 'sh', 'zsh'].filter((shell) => findExecutable(shell, platform));
+}
 
 function runnerConfig(config) {
   return config && typeof config.runner === 'object' && config.runner ? config.runner : {};
@@ -56,6 +103,10 @@ export function quoteForShell(shell, arg) {
 function spawnSpec(shell) {
   if (shell === 'cmd') return { file: 'cmd.exe', args: ['/Q', '/D'] };
   if (shell === 'bash') return { file: 'bash', args: ['-l'] };
+  if (shell === 'zsh') return { file: 'zsh', args: ['-l'] };
+  // `sh` may be dash or busybox, where `-l` is not portable. A plain
+  // non-interactive stdin shell is the safe common denominator.
+  if (shell === 'sh') return { file: 'sh', args: [] };
   if (shell === 'pwsh') {
     return { file: process.platform === 'win32' ? 'pwsh.exe' : 'pwsh', args: ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', '-'] };
   }
@@ -87,6 +138,18 @@ function baseEnv() {
   return env;
 }
 
+/** Snapshot env is ours, not user input: copy it without name-shape rules. */
+function cloneEnv(input) {
+  if (!isPlainObject(input)) throw new RunnerError('EINVAL', 'env must be a plain object');
+  const out = {};
+  for (const [key, value] of Object.entries(input)) {
+    if (!key) continue;
+    if (typeof value === 'string') out[key] = value;
+    else if (typeof value === 'number' || typeof value === 'boolean') out[key] = String(value);
+  }
+  return out;
+}
+
 function cdCommand(shell, target) {
   const family = shellFamily(shell);
   if (family === 'cmd') return `cd /d ${quoteForShell(shell, target)}`;
@@ -95,13 +158,18 @@ function cdCommand(shell, target) {
 }
 
 function setEnvCommand(shell, key, value) {
+  // Windows inherits names such as ProgramFiles(x86) that are not valid bare
+  // identifiers in any of these shells. They are already in the spawned
+  // process environment, so leave them untouched instead of breaking the line.
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) return null;
   const family = shellFamily(shell);
-  if (family === 'cmd') return `set "${key}=${String(value).replace(/"/g, '')}"`;
+  if (family === 'cmd') return `set "${key}=${String(value).replace(/["\r\n]/g, '')}"`;
   if (family === 'bash') return `export ${key}=${quoteForShell(shell, value)}`;
   return `$env:${key} = ${quoteForShell(shell, value)}`;
 }
 
 function unsetEnvCommand(shell, key) {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) return null;
   const family = shellFamily(shell);
   if (family === 'cmd') return `set "${key}="`;
   if (family === 'bash') return `unset ${key}`;
@@ -134,6 +202,52 @@ function wrapWithStdin(shell, command, marker, file) {
     return `{ ${body} } < ${quoted}; printf '${marker}%s\\n' "$?"`;
   }
   return `Get-Content -Raw -LiteralPath ${quoted} | & { ${command} }; Write-Output ${markerLiteral}`;
+}
+
+function unquote(value) {
+  const text = String(value).trim();
+  if (
+    text.length >= 2 &&
+    ((text.startsWith("'") && text.endsWith("'")) || (text.startsWith('"') && text.endsWith('"')))
+  ) {
+    return text.slice(1, -1);
+  }
+  return text;
+}
+
+/**
+ * Resolve a lone directory-change command (`cd /tmp`, `Set-Location C:\x`)
+ * against the session cwd. Returns null when the command is not a single,
+ * unambiguous navigation that exists on disk. Compound commands such as
+ * `cd /tmp && make` are not guessed at because either side may fail.
+ */
+export function navigateTarget(command, shell, cwd) {
+  const text = String(command ?? '').trim();
+  if (!text || /[;&|\n\r]/.test(text) || /\$|%|`/.test(text)) return null;
+  const family = shellFamily(shell);
+  let raw = null;
+  if (family === 'bash') {
+    const match = text.match(/^cd(?:\s+--)?(?:\s+(.*))?$/is);
+    if (!match) return null;
+    raw = match[1] === undefined || match[1] === '' ? '~' : unquote(match[1]);
+  } else if (family === 'cmd') {
+    const match = text.match(/^(?:cd|chdir)(?:\s+\/d)?(?:\s+(.*))?$/is);
+    if (!match || match[1] === undefined || match[1] === '') return null;
+    raw = unquote(match[1]);
+  } else {
+    const match = text.match(/^(?:cd|chdir|sl|set-location)(?:\s+(?:-literalpath|-path))?(?:\s+(.*))?$/is);
+    if (!match || match[1] === undefined || match[1] === '') return null;
+    raw = unquote(match[1]);
+  }
+  if (!raw) return null;
+  if (family === 'bash' && raw.startsWith('~')) raw = path.join(os.homedir(), raw.slice(1));
+  const resolved = path.resolve(cwd || process.cwd(), raw);
+  try {
+    if (!fs.statSync(resolved).isDirectory()) return null;
+  } catch {
+    return null;
+  }
+  return resolved;
 }
 
 export class ShellSession {
@@ -210,6 +324,11 @@ export class ShellSession {
     this.pid = child.pid ?? null;
     child.stdout?.setEncoding('utf8');
     child.stderr?.setEncoding('utf8');
+    // A force-killed shell can emit EPIPE asynchronously on its pipes; without
+    // listeners that becomes an uncaught exception in the runner process.
+    child.stdin?.on('error', () => {});
+    child.stdout?.on('error', () => {});
+    child.stderr?.on('error', () => {});
     child.stdout?.on('data', (chunk) => this._onStdout(String(chunk)));
     child.stderr?.on('data', (chunk) => this._onStderr(String(chunk)));
     child.once('close', (code, signal) => this._onClose(code ?? null, signal ?? null));
@@ -404,7 +523,16 @@ export class ShellSession {
       });
     }
 
-    return promise;
+    return promise.then((result) => {
+      // A lone `cd`/`Set-Location` really does move the persistent shell; keep
+      // the reported state in step so snapshot/restore are honest. Compound
+      // commands are deliberately not guessed at.
+      if (result && result.exit_code === 0) {
+        const target = navigateTarget(commandText, this.shell, this.cwd);
+        if (target) this.cwd = target;
+      }
+      return result;
+    });
   }
 
   write(data, { eof = false } = {}) {
@@ -463,7 +591,7 @@ export class ShellSession {
   async restore(snapshot) {
     if (!isPlainObject(snapshot)) throw new RunnerError('EINVAL', 'snapshot must be an object');
     const targetCwd = typeof snapshot.cwd === 'string' && snapshot.cwd ? path.resolve(snapshot.cwd) : this.cwd;
-    const targetEnv = snapshot.env === undefined ? this.env : { ...this.env, ...sanitizeEnv(snapshot.env) };
+    const targetEnv = snapshot.env === undefined ? this.env : { ...this.env, ...cloneEnv(snapshot.env) };
     await this._applyState(targetCwd, targetEnv, false);
     return this.info();
   }
@@ -475,16 +603,31 @@ export class ShellSession {
 
   async _applyState(targetCwd, targetEnv, unsetExtra) {
     if (this.state === 'closed') throw new RunnerError('ENOTFOUND', 'Session is closed');
+    const target = targetEnv || {};
     const parts = [cdCommand(this.shell, targetCwd)];
-    for (const [key, value] of Object.entries(targetEnv || {})) parts.push(setEnvCommand(this.shell, key, value));
+    // Only touch variables whose value actually changed. Re-setting the whole
+    // inherited environment would fail on Windows-only names and is wasteful.
+    for (const [key, value] of Object.entries(target)) {
+      if (this.env[key] === value) continue;
+      const line = setEnvCommand(this.shell, key, value);
+      if (line) parts.push(line);
+    }
     if (unsetExtra) {
       for (const key of Object.keys(this.env)) {
-        if (!(key in (targetEnv || {}))) parts.push(unsetEnvCommand(this.shell, key));
+        if (key in target) continue;
+        const line = unsetEnvCommand(this.shell, key);
+        if (line) parts.push(line);
       }
     }
-    await this.exec({ command: joinStatements(this.shell, parts) });
+    const defaultTimeout = Number.isFinite(Number(runnerConfig(this.config).defaultTimeoutMs))
+      ? Number(runnerConfig(this.config).defaultTimeoutMs)
+      : 30_000;
+    await this.exec({
+      command: joinStatements(this.shell, parts),
+      timeoutMs: Math.min(30_000, Math.max(1_000, defaultTimeout)),
+    });
     this.cwd = targetCwd;
-    this.env = { ...targetEnv };
+    this.env = { ...target };
     return this.info();
   }
 
@@ -667,9 +810,15 @@ export class ShellSession {
     }
     const child = this._child;
     if (!child) return;
+    // Windows has no graceful SIGTERM: killing cmd leaves its children alive,
+    // so the tree is terminated here. The grace timer still applies for the
+    // close handshake.
+    if (process.platform === 'win32' || sig === 'KILL') {
+      this._forceKill();
+      return;
+    }
     try {
-      if (sig === 'KILL' || process.platform === 'win32') child.kill();
-      else child.kill(sig);
+      child.kill(sig);
     } catch {
       /* already gone */
     }
@@ -685,22 +834,21 @@ export class ShellSession {
       return;
     }
     const child = this._child;
+    if (process.platform === 'win32' && this.pid) {
+      try {
+        spawnSync('taskkill.exe', ['/PID', String(this.pid), '/T', '/F'], {
+          windowsHide: true,
+          stdio: 'ignore',
+          timeout: 5_000,
+        });
+      } catch {
+        /* fall through to child.kill */
+      }
+    }
     try {
       child?.kill('SIGKILL');
     } catch {
       /* ignore */
-    }
-    if (process.platform === 'win32' && this.pid) {
-      try {
-        const killer = spawn('taskkill.exe', ['/PID', String(this.pid), '/T', '/F'], {
-          windowsHide: true,
-          stdio: 'ignore',
-        });
-        killer.on('error', () => {});
-        killer.unref?.();
-      } catch {
-        /* ignore */
-      }
     }
   }
 
@@ -752,7 +900,10 @@ export class SessionRegistry extends EventEmitter {
   }
 
   defaultShell() {
-    return process.platform === 'win32' ? 'powershell' : 'bash';
+    if (process.platform === 'win32') return 'powershell';
+    const shells = availableShells();
+    if (shells.includes('bash')) return 'bash';
+    return shells[0] || 'sh';
   }
 
   async detectPty() {

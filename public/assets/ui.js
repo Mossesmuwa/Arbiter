@@ -86,6 +86,8 @@ export function emptyState({ iconName = "info", tone = "", title, message, actio
             : h("button", {
                 type: "button",
                 class: action.class || "btn btn-sm",
+                disabled: Boolean(action.disabled),
+                title: action.title || undefined,
                 onClick: action.onClick,
               }, action.icon ? icon(action.icon, { size: 13 }) : null, action.label)
         )))

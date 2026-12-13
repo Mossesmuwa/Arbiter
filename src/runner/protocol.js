@@ -11,11 +11,13 @@ import path from 'node:path';
 import { APP_VERSION } from '../config.js';
 import { RunnerError, toErrorPayload } from './errors.js';
 import { ulid, isUlid } from './ids.js';
-import { SessionRegistry } from './session.js';
+import { SessionRegistry, availableShells } from './session.js';
 import { ExecManager } from './exec.js';
 import { TransferManager } from './transfer.js';
 import { RunnerAudit } from './audit.js';
 import { RunnerMetrics } from './metrics.js';
+import { Tracer, newTraceId } from './trace.js';
+import { runnerHealth } from './health.js';
 import { HostRegistry } from './hosts.js';
 import { detectPrivilege } from './privilege.js';
 import { describeSandbox } from './sandbox.js';
@@ -42,22 +44,9 @@ function object(value) {
 }
 
 function detectShells() {
-  const shells = [];
-  if (process.platform === 'win32') {
-    const systemRoot = process.env.SystemRoot || 'C:\\Windows';
-    if (fs.existsSync(path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'))) {
-      shells.push('powershell');
-    }
-    if (fs.existsSync(path.join(systemRoot, 'System32', 'cmd.exe'))) shells.push('cmd');
-    if (process.env.PWSH || fs.existsSync(path.join(process.env.ProgramFiles || 'C:\\Program Files', 'PowerShell', '7', 'pwsh.exe'))) {
-      shells.push('pwsh');
-    }
-  } else {
-    for (const shell of ['bash', 'sh', 'zsh']) {
-      if (fs.existsSync(`/bin/${shell}`) || fs.existsSync(`/usr/bin/${shell}`)) shells.push(shell);
-    }
-  }
-  return shells;
+  // Availability is probed through PATH, so non-standard prefixes such as
+  // /usr/local/bin, /opt/homebrew/bin or Nix profiles are honoured.
+  return availableShells(process.platform);
 }
 
 function normalizeArgv(argv) {
@@ -80,6 +69,7 @@ export class Runner {
     this.platform = platform;
     this.audit = new RunnerAudit(config.runnerAuditPath, { logger });
     this.metrics = new RunnerMetrics({});
+    this.tracer = new Tracer({ maxEvents: 2000 });
     this.sessions = new SessionRegistry({ config, logger });
     this.sandbox = describeSandbox({ platform: process.platform, config });
     this.exec = new ExecManager({
@@ -136,7 +126,7 @@ export class Runner {
       },
       features: [
         'stream', 'spill', 'transfer', 'signals', 'snapshot', 'dry_run',
-        'foreign_hosts', 'metrics', 'provenance', 'redaction',
+        'foreign_hosts', 'metrics', 'provenance', 'redaction', 'tracing', 'health',
       ],
     };
     this.infoAt = Date.now();
@@ -178,12 +168,20 @@ export class Runner {
     const op = text(message.op, 60);
     const requestId = isUlid(message.request_id) ? message.request_id : ulid();
     const clientInfo = client && client.client ? client.client : client;
+    // One request is one trace. The ids are minted here so even a rejected
+    // request (bad proto, unknown op) is echoable and everything that happens
+    // while serving it is correlated.
+    const traceId = newTraceId();
+    const traced = Boolean(op) && op !== 'trace.list' && op !== 'trace.clear';
+    const span = traced ? this.tracer.start(op, { trace_id: traceId, request_id: requestId }) : null;
     let response;
+    let failed = false;
     try {
       if (!op) throw new RunnerError('EINVAL', 'op is required');
-      response = await this.dispatch(op, message, { requestId, client: clientInfo });
+      response = await this.dispatch(op, message, { requestId, client: clientInfo, traceId, span });
       this.metrics.record(op, Date.now() - started, true);
     } catch (error) {
+      failed = true;
       const payload = toErrorPayload(error);
       this.metrics.record(op || 'unknown', Date.now() - started, false);
       response = { op: 'error', request_id: requestId, error: payload };
@@ -191,7 +189,14 @@ export class Runner {
         response.close = 4002;
       }
     }
-    return { ...response, request_id: requestId };
+    if (span) {
+      this.tracer.finish(span, {
+        ok: !failed,
+        ...(failed ? { error: response.error } : {}),
+        fields: { request_id: requestId },
+      });
+    }
+    return { ...response, request_id: requestId, trace_id: traceId };
   }
 
   async dispatch(op, message, ctx) {
@@ -221,6 +226,8 @@ export class Runner {
         return this.onSessionControl('restore', message);
       case 'session.kill':
         return this.onSessionControl('kill', message);
+      case 'session.write':
+        return this.onSessionWrite(message);
 
       case 'exec':
         return this.onExec(message, ctx);
@@ -258,15 +265,46 @@ export class Runner {
 
       case 'audit.replay':
         return this.onAuditReplay(message);
-      case 'metrics.get':
+      case 'trace.list': {
+        const page = this.tracer.list({
+          since: int(message.since, 0, Number.MAX_SAFE_INTEGER, 0),
+          limit: int(message.limit, 1, this.tracer.maxEvents, 100),
+          trace_id: text(message.trace_id, 200),
+        });
+        return { op: 'trace.list', ...page };
+      }
+      case 'trace.clear':
+        this.tracer.clear();
+        return { op: 'trace.clear', cleared: true };
+      case 'health.get': {
+        const health = await runnerHealth({
+          config: this.config,
+          sessions: this.sessions.list().length,
+          execs: this.exec.list().length,
+          running: this.exec.list().filter((entry) => entry && entry.state === 'running').length,
+          extraPaths: [this.config.dir],
+        });
+        return { op: 'health.get', health };
+      }
+      case 'metrics.get': {
+        let diskFreeBytes = null;
+        try {
+          const stat = await fs.promises.statfs(this.config.dir);
+          diskFreeBytes = Number(stat.bavail) * Number(stat.bsize);
+        } catch {
+          diskFreeBytes = null;
+        }
         return {
           op: 'metrics.get',
           metrics: this.metrics.snapshot(),
           health: this.metrics.health({
             sessions: this.sessions.list().length,
             execs: this.exec.list().length,
+            diskFreeBytes,
           }),
+          disk_free_bytes: diskFreeBytes,
         };
+      }
       case 'hosts.list':
         return { op: 'hosts.list', hosts: this.hosts.list() };
       case 'hosts.capabilities':
@@ -448,12 +486,30 @@ export class Runner {
   }
 
   async onStdin(message) {
-    const id = this.requireId(message.exec_id || message.session_id, 'exec_id');
+    if (message.session_id && !message.exec_id) {
+      const id = this.requireId(message.session_id, 'session_id');
+      const session = this.sessions.get(id);
+      if (!session) throw new RunnerError('ENOTFOUND', 'Session not found', { details: { session_id: id } });
+      const result = session.write(typeof message.data === 'string' ? message.data : '', { eof: Boolean(message.eof) });
+      return { op: 'stdin.ok', session_id: id, ...result };
+    }
+    const id = this.requireId(message.exec_id, 'exec_id');
     const result = await this.exec.stdin(id, {
       data: typeof message.data === 'string' ? message.data : '',
       eof: Boolean(message.eof),
     });
     return { op: 'stdin.ok', exec_id: id, ...result };
+  }
+
+  async onSessionWrite(message) {
+    const id = this.requireId(message.session_id, 'session_id');
+    const session = this.sessions.get(id);
+    if (!session) throw new RunnerError('ENOTFOUND', 'Session not found', { details: { session_id: id } });
+    if (session.state === 'closed') throw new RunnerError('ENOTFOUND', 'Session is closed');
+    const data = typeof message.data === 'string' ? message.data : '';
+    if (data.length > 65_536) throw new RunnerError('ETOOBIG', 'session data is larger than 64 KB');
+    const result = session.write(data, { eof: Boolean(message.eof), newline: message.newline !== false });
+    return { op: 'session.write.ok', session_id: id, ...result };
   }
 
   async onSignal(message) {

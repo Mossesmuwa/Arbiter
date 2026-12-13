@@ -106,7 +106,34 @@ export class ExecManager extends EventEmitter {
       this._trimIdempotency();
     }
 
-    if (req.dryRun) return this._dryRun(req, execId);
+    if (req.dryRun) {
+      if (req.sessionId) {
+        const existing = this.sessions.get(req.sessionId);
+        if (existing) req.shell = existing.shell;
+      }
+      return this._dryRun(req, execId);
+    }
+
+    // Policy is an execution boundary for every live exec: read access denies
+    // anything mutating, and full access still blocks critical commands and
+    // honours the deny profile. It runs before a session exists, so a denied
+    // command never spawns a shell.
+    {
+      const { command, risk, decision } = await this._policy(req, execId, { dryRun: false });
+      if (this._denied(decision)) {
+        const message = (decision && (decision.message || decision.reason)) || 'Denied by the current access mode';
+        return {
+          exec_id: execId,
+          request_id: req.requestId,
+          command,
+          risk,
+          status: 'denied',
+          denied: true,
+          reason: 'denied',
+          message,
+        };
+      }
+    }
 
     let session = null;
     let transient = false;
@@ -124,6 +151,8 @@ export class ExecManager extends EventEmitter {
       transient = true;
       if (!session) throw new RunnerError('EINTERNAL', 'Transient session could not be resolved');
     }
+    // The session pins the shell; a request cannot silently change it.
+    req.shell = session.shell;
 
     const exec = this._makeExec(req, execId, session);
     exec.transient = transient;
@@ -352,7 +381,9 @@ export class ExecManager extends EventEmitter {
 
     const dryRun = Boolean(op.dry_run ?? op.dryRun ?? runner.dryRun);
     const shell = op.shell === undefined || op.shell === null
-      ? process.platform === 'win32' ? 'powershell' : 'bash'
+      ? (this.sessions && typeof this.sessions.defaultShell === 'function'
+        ? this.sessions.defaultShell()
+        : (process.platform === 'win32' ? 'powershell' : 'sh'))
       : String(op.shell).toLowerCase();
 
     let idempotency = null;
@@ -373,6 +404,7 @@ export class ExecManager extends EventEmitter {
       timeoutMs,
       dryRun,
       shell,
+      access: op.access === 'read' ? 'read' : 'full',
       idempotency,
       requestId: op.request_id ?? op.requestId ?? ctx.request_id ?? ulid(),
     };
@@ -502,10 +534,10 @@ export class ExecManager extends EventEmitter {
     return req.argv ? req.argv.map((arg) => quoteForShell(req.shell, arg)).join(' ') : req.command;
   }
 
-  async _dryRun(req, execId) {
+  async _policy(req, execId, { dryRun = false } = {}) {
     const command = this._dryRunCommand(req);
-    let risk = null;
     const policy = this.hooks.policy;
+    let risk = null;
     if (policy && typeof policy.classify === 'function') {
       try {
         risk = await policy.classify({
@@ -532,13 +564,19 @@ export class ExecManager extends EventEmitter {
           cwd: req.cwd,
           shell: req.shell,
           mode: req.mode,
+          access: req.access,
           risk,
-          dry_run: true,
+          dry_run: Boolean(dryRun),
         });
       } catch (error) {
         decision = { allow: false, reason: 'policy-error', message: error.message };
       }
     }
+    return { command, risk, decision };
+  }
+
+  async _dryRun(req, execId) {
+    const { command, risk, decision } = await this._policy(req, execId, { dryRun: true });
     if (this._denied(decision)) {
       return { exec_id: execId, request_id: req.requestId, reason: 'denied', risk };
     }

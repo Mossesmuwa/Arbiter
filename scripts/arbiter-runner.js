@@ -25,6 +25,8 @@ import crypto from 'node:crypto';
 import { WebSocket } from 'ws';
 import { ulid } from '../src/runner/ids.js';
 
+const BOOLEAN_FLAGS = new Set(['json', 'sync', 'dry-run', 'pty', 'overwrite']);
+
 function parseArgs(argv) {
   const args = { _: [], flags: {} };
   for (let i = 0; i < argv.length; i += 1) {
@@ -36,6 +38,7 @@ function parseArgs(argv) {
     if (arg.startsWith('--')) {
       const [key, inline] = arg.slice(2).split('=', 2);
       if (inline !== undefined) args.flags[key] = inline;
+      else if (BOOLEAN_FLAGS.has(key)) args.flags[key] = true;
       else if (i + 1 < argv.length && !argv[i + 1].startsWith('-')) args.flags[key] = argv[++i];
       else args.flags[key] = true;
     } else {

@@ -28,10 +28,10 @@
   --text: #e8ede9;
   --muted: #9aa6a0;
   --faint: #84908a;
-  --lime: #c6ff4a;
-  --lime-ink: #0a0f04;
-  --cyan: #5eead4;
-  --amber: #f5c451;
+  --lime: #f4b35e;
+  --lime-ink: #1a1209;
+  --cyan: #8ecac4;
+  --amber: #e9c36b;
   --red: #ff6b6b;
   --sans: "Archivo", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
   --display: "Archivo", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
@@ -156,23 +156,17 @@ code,
 }
 
 .mark {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 1px;
+  display: grid;
+  place-items: center;
   flex: none;
-  padding: 5px 8px;
-  border-radius: 8px;
-  font-family: var(--mono);
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: -0.5px;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
   color: var(--lime-ink);
   background: var(--lime);
 }
 
-.mark .cursor {
-  color: #0d4d43;
-}
+.mark svg { width: 19px; height: 19px; }
 
 .brand-copy {
   min-width: 0;
@@ -217,12 +211,12 @@ code,
 
 .dot[data-conn="connected"] {
   background: var(--lime);
-  box-shadow: 0 0 0 3px rgba(198, 255, 74, 0.16);
+  box-shadow: 0 0 0 3px rgba(244, 179, 94, 0.16);
 }
 
 .dot[data-conn="connecting"] {
   background: var(--cyan);
-  box-shadow: 0 0 0 3px rgba(94, 234, 212, 0.14);
+  box-shadow: 0 0 0 3px rgba(142, 202, 196, 0.14);
   animation: pulse 1.3s ease-in-out infinite;
 }
 
@@ -272,13 +266,13 @@ code,
 
 .btn.primary {
   background: var(--lime);
-  border-color: rgba(198, 255, 74, 0.6);
+  border-color: rgba(244, 179, 94, 0.6);
   color: var(--lime-ink);
 }
 
 .btn.primary:hover {
-  background: #d9ff8c;
-  border-color: #e2ffa2;
+  background: #ffd08d;
+  border-color: #ffe0af;
 }
 
 .btn.ghost {
@@ -344,6 +338,32 @@ code,
   gap: 12px;
   scroll-margin-top: 84px;
 }
+.advanced-disclosure {
+  gap: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.advanced-disclosure-summary {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 72px;
+  padding: 14px 17px;
+  cursor: pointer;
+  list-style: none;
+}
+.advanced-disclosure-summary::-webkit-details-marker { display: none; }
+.advanced-disclosure-summary:hover { background: rgba(255, 255, 255, 0.025); }
+.advanced-disclosure-copy { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; }
+.advanced-disclosure-copy .eyebrow { margin-bottom: 1px; }
+.advanced-disclosure-copy strong { font-family: var(--display); font-size: 13px; font-weight: 650; }
+.advanced-disclosure-copy > span:last-child { color: var(--muted); font-size: 11px; }
+.advanced-disclosure-indicator { color: var(--lime); font-size: 21px; line-height: 1; }
+.advanced-disclosure[open] .advanced-disclosure-indicator { font-size: 0; }
+.advanced-disclosure[open] .advanced-disclosure-indicator::after { content: "\2212"; font-size: 21px; }
+.advanced-disclosure-content { padding: 0 17px 17px; }
 
 .section-head {
   display: flex;
@@ -379,9 +399,9 @@ code,
   height: 22px;
   padding: 0 8px;
   border-radius: 999px;
-  border: 1px solid rgba(198, 255, 74, 0.32);
-  background: rgba(198, 255, 74, 0.08);
-  color: #d9ffa0;
+  border: 1px solid rgba(244, 179, 94, 0.32);
+  background: rgba(244, 179, 94, 0.08);
+  color: #ffe2b6;
   font-size: 10px;
   font-weight: 600;
 }
@@ -441,7 +461,7 @@ code,
 }
 
 .status-value.ok {
-  color: #d9ffa0;
+  color: #ffe2b6;
 }
 
 .status-value.bad {
@@ -500,8 +520,8 @@ textarea::placeholder {
 
 input:focus-visible,
 textarea:focus-visible {
-  border-color: rgba(198, 255, 74, 0.55);
-  box-shadow: 0 0 0 3px rgba(198, 255, 74, 0.12);
+  border-color: rgba(244, 179, 94, 0.55);
+  box-shadow: 0 0 0 3px rgba(244, 179, 94, 0.12);
 }
 
 textarea {
@@ -562,7 +582,7 @@ textarea {
 }
 
 .form-msg.ok {
-  color: #d9ffa0;
+  color: #ffe2b6;
 }
 
 /* Toggles */
@@ -626,8 +646,8 @@ textarea {
 }
 
 .switch:checked {
-  background: rgba(198, 255, 74, 0.22);
-  border-color: rgba(198, 255, 74, 0.55);
+  background: rgba(244, 179, 94, 0.22);
+  border-color: rgba(244, 179, 94, 0.55);
 }
 
 .switch:checked::before {
@@ -758,8 +778,8 @@ textarea {
 }
 
 .toast.success {
-  border-color: rgba(198, 255, 74, 0.45);
-  color: #d9ffa0;
+  border-color: rgba(244, 179, 94, 0.45);
+  color: #ffe2b6;
 }
 
 .toast.error {
@@ -768,7 +788,7 @@ textarea {
 }
 
 .toast.info {
-  border-color: rgba(94, 234, 212, 0.45);
+  border-color: rgba(142, 202, 196, 0.45);
   color: #b6fff2;
 }
 

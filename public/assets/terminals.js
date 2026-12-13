@@ -3,16 +3,30 @@ import { icon } from "./icons.js";
 import { formatBytes, formatDuration, formatRelative, runtimeLabel, shortId, statusTone } from "./format.js";
 import { emptyState, toast } from "./ui.js";
 
-const RUNTIMES = [
+const WINDOWS_RUNTIMES = [
   { value: "powershell", label: "Windows PowerShell" },
   { value: "pwsh", label: "PowerShell 7+" },
   { value: "cmd", label: "Command Prompt" },
   { value: "node", label: "Node.js REPL" },
   { value: "python", label: "Python REPL" },
 ];
+const POSIX_RUNTIMES = [
+  { value: "bash", label: "Bash" },
+  { value: "pwsh", label: "PowerShell 7+" },
+  { value: "node", label: "Node.js REPL" },
+  { value: "python", label: "Python REPL" },
+];
 
 function connected(ctx) {
   return ctx.state.connection === "connected";
+}
+
+function runtimesFor(state) {
+  const platform = state.server?.platform || state.boot?.platform || "win32";
+  const candidates = platform === "win32" ? WINDOWS_RUNTIMES : POSIX_RUNTIMES;
+  const capabilities = new Set(state.capabilities);
+  const available = candidates.filter((runtime) => capabilities.has(runtime.value));
+  return available.length ? available : candidates;
 }
 
 function sessionList(state) {
@@ -43,6 +57,8 @@ export function renderTerminals(ctx) {
   const { state } = ctx;
   const { pending, live, exited } = sessionList(state);
   const form = state.terminalForm;
+  const runtimes = runtimesFor(state);
+  const selectedRuntime = runtimes.some((runtime) => runtime.value === form.runtime) ? form.runtime : runtimes[0].value;
   const canStart = connected(ctx) && !state.emergency.engaged;
 
   const intro = h("div", { class: "section-intro" },
@@ -66,7 +82,7 @@ export function renderTerminals(ctx) {
     h("div", { class: "panel-head" },
       h("div", { class: "panel-head-copy" },
         h("h2", { class: "panel-title" }, "Start a terminal"),
-        h("p", { class: "panel-subtitle" }, "Approval is required unless you allow this exact command for the session. Critical-risk commands stay blocked."),
+        h("p", { class: "panel-subtitle" }, "Approval is required unless you allow this exact command for up to 12 hours. Restarting Arbiter clears that approval. Critical-risk commands stay blocked."),
       ),
     ),
     h("div", { class: "panel-body" },
@@ -92,7 +108,7 @@ export function renderTerminals(ctx) {
             return;
           }
           ctx.startTerminal({
-            runtime: live.runtime,
+            runtime: event.currentTarget.elements.runtime.value,
             command,
             cwd: toText(live.cwd).trim() || undefined,
             title: toText(live.title).trim() || undefined,
@@ -104,10 +120,11 @@ export function renderTerminals(ctx) {
             h("span", { class: "field-label" }, "Runtime"),
             h("select", {
               class: "input",
-              value: form.runtime,
+              name: "runtime",
+              value: selectedRuntime,
               disabled: !canStart,
               onChange: (event) => ctx.setTerminalForm({ runtime: event.target.value }),
-            }, RUNTIMES.map((runtime) => h("option", { value: runtime.value, selected: runtime.value === form.runtime, text: runtime.label }))),
+            }, runtimes.map((runtime) => h("option", { value: runtime.value, selected: runtime.value === selectedRuntime, text: runtime.label }))),
           ),
           h("label", { class: "field field-grow" },
             h("span", { class: "field-label" }, "Command"),

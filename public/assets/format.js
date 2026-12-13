@@ -97,23 +97,40 @@ export function dirname(path) {
   return value.slice(0, index);
 }
 
-export function joinPath(base, name) {
-  const cleanName = toText(name).replace(/^[\\/]+/, "");
-  const cleanBase = toText(base).replace(/[\\/]+$/, "");
-  if (!cleanBase) return cleanName;
-  return `${cleanBase}\\${cleanName}`;
+export function joinPath(base, name, platform = "win32") {
+  const windows = platform === "win32";
+  const separator = windows ? "\\" : "/";
+  const rawBase = toText(base);
+  const cleanName = toText(name).replace(windows ? /^[\\/]+/ : /^\/+/, "");
+  const cleanBase = rawBase.replace(windows ? /[\\/]+$/ : /\/+$/, "");
+  if (!cleanBase) return !windows && rawBase.startsWith("/") ? `${separator}${cleanName}` : cleanName;
+  return `${cleanBase}${separator}${cleanName}`;
 }
 
-export function normalizePathKey(path) {
-  return toText(path).replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+export function normalizePathKey(path, platform = "win32") {
+  const value = toText(path);
+  if (platform !== "win32") return value.replace(/\/+$/, "") || (value.startsWith("/") ? "/" : "");
+  return value.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
 }
 
-export function isSamePath(a, b) {
-  return normalizePathKey(a) === normalizePathKey(b);
+export function isSamePath(a, b, platform = "win32") {
+  return normalizePathKey(a, platform) === normalizePathKey(b, platform);
 }
 
-export function pathSegments(path) {
-  const raw = toText(path).replace(/\//g, "\\");
+export function pathSegments(path, platform = "win32") {
+  const input = toText(path);
+  if (platform !== "win32") {
+    if (!input) return [];
+    const segments = [];
+    let acc = input.startsWith("/") ? "/" : "";
+    if (acc) segments.push({ label: "/", path: acc });
+    for (const part of input.split("/").filter(Boolean)) {
+      acc = acc ? (acc.endsWith("/") ? `${acc}${part}` : `${acc}/${part}`) : part;
+      segments.push({ label: part, path: acc });
+    }
+    return segments;
+  }
+  const raw = input.replace(/\//g, "\\");
   if (!raw) return [];
   const segments = [];
   let rest = raw;

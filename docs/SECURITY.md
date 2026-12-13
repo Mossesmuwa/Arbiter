@@ -104,6 +104,8 @@ Additional guardrails:
 - Paths escaping through `..` are normalized before the check.
 - The file service never follows a final symlink for a write/delete/patch target.
 
+Fresh installs begin with no allowed roots. Choose only the project folders you want Arbiter to access; file tools and command working directories fail closed until a root is added. Existing explicitly configured roots are preserved on upgrade.
+
 The path guard is a **userspace check**, not a kernel sandbox. It is best-effort against concurrent filesystem changes (TOCTOU) and against a malicious process running as the same user. It applies to Arbiter's file APIs, `cwd` validation for commands, and project roots — **not** to the contents of a command you approve. An approved `Get-Content C:\Windows\win.ini` is allowed if your user can read it.
 
 ## Approvals
@@ -114,7 +116,7 @@ Every command and every file mutation goes through the approval queue unless a n
 - Any authenticated client may decide. The first decision wins.
 - Decisions are `approve` or `deny`; scope is `once` or `session`.
 - The default timeout is 300 seconds. A timeout is a denial, not an implicit approval.
-- Approving for the session remembers a SHA-256 hash of the exact action (`kind`, `command`, `runtime`, `path`, `targetPath`) until the service restarts. It is not a wildcard for similar commands.
+- Approving for 12 hours remembers a SHA-256 hash of the exact action (`kind`, `command`, `runtime`, `path`, `targetPath`) for up to 12 hours or until the service restarts. Browser requests are scoped to their source conversation; it is not a wildcard for similar commands.
 - Denied, timed-out, blocked, or emergency-stopped actions never spawn a process and never write/delete a file.
 - Emergency stop denies all pending approvals, kills all runs and terminals, and blocks new work until reset.
 
@@ -133,7 +135,7 @@ Even so, auto-approval is a deliberate reduction in human oversight. Enable it o
 
 `blockCritical` defaults to true. Before an approval card is created, `analyzeCommand()` classifies the command. If it is `critical`, Arbiter records `exec.blocked` and returns `blocked-critical`; there is no approve button for that request.
 
-Critical patterns cover disk initialization/formatting, boot configuration, shadow-copy/backup deletion, shutdown/restart, Defender/firewall changes, encoded/dynamic execution, download-and-execute pipelines, credential access, event-log clearing, mass recursive deletion of drives/system folders, and remote execution tools.
+Critical patterns cover disk initialization/formatting, boot configuration, shadow-copy/backup deletion, shutdown/restart, Defender/firewall changes, encoded/dynamic execution (including short encoded-command flags), download-and-execute pipelines, credential access, event-log clearing, mass deletion of drives/system folders (including common `cmd` delete wrappers), and remote execution tools.
 
 This is a **pattern-based safety net**, not a malware classifier. It can be bypassed by obfuscation, aliases, custom scripts, or a command the model composes in an unexpected way. It should catch obvious catastrophes, not guarantee safety. Disabling it is not recommended.
 
@@ -208,11 +210,11 @@ If your threat model includes a hostile local user or hostile local software, Ar
 
 - Keep `autoApproveReadOnly` off unless you have a specific, understood workflow.
 - Keep `blockCritical` on.
-- Restrict `allowedRoots` to the projects you actually work in; do not add `C:\` or your entire profile.
+- Keep `allowedRoots` empty until you choose a project; do not add `C:\` or your entire profile.
 - Remove projects you no longer use.
 - Deny commands that read `.env`, credential stores, browser profiles, SSH keys, or password managers unless the task truly requires it.
 - Watch for pipes, `iex`, `Invoke-Expression`, encoded commands, `curl | sh`, recursive deletes, and unexpected `cwd`.
-- Use **Approve for session** sparingly; it applies to the exact action only.
+- Use **For 12h** sparingly; it applies only to the exact action and, for browser requests, the current conversation.
 - Use the emergency stop (`Ctrl+Shift+E`) if a command behaves unexpectedly.
 - Review `audit.jsonl` after unusual sessions.
 - Rotate the token if it may have leaked, then re-pair.

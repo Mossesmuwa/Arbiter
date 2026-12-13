@@ -24,6 +24,14 @@ This guide is served by the running service at
 > `node src/index.js`; see [LINUX.md](LINUX.md) for supported runtimes,
 > desktop limitations, and the CI-only test status.
 
+## Workspace access on first run
+
+Fresh installations, whether from the EXE or source, start with no allowed
+folders. In **Settings → Allowed roots**, add only the project folder Arbiter
+should work inside. File tools and command working directories stay
+unavailable until a folder is selected. Existing saved roots are preserved on
+upgrade.
+
 ## Option A — installer EXE
 
 Run:

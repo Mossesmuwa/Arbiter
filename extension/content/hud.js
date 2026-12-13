@@ -43,9 +43,9 @@
       --text: #e8ede9;
       --muted: #9aa6a0;
       --faint: #84908a;
-      --lime: #c6ff4a;
-      --cyan: #5eead4;
-      --amber: #f5c451;
+      --lime: #f4b35e;
+      --cyan: #8ecac4;
+      --amber: #e9c36b;
       --red: #ff6b6b;
       --mono: "JetBrains Mono", "Cascadia Code", ui-monospace, "SFMono-Regular", Consolas, monospace;
       position: relative;
@@ -81,19 +81,17 @@
     .hdr:active { cursor: grabbing; }
     .brand { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; }
     .mark {
-      display: inline-flex;
-      align-items: baseline;
-      gap: 1px;
+      display: grid;
+      place-items: center;
       font-family: var(--mono);
-      font-size: 13px;
-      font-weight: 700;
-      letter-spacing: -0.5px;
-      color: #0a0f04;
+      width: 30px;
+      height: 30px;
+      flex: none;
+      color: #1a1209;
       background: var(--lime);
-      padding: 4px 7px;
-      border-radius: 6px;
+      border-radius: 9px;
     }
-    .mark .cursor { color: #0d4d43; }
+    .mark svg { width: 19px; height: 19px; }
     .titles { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
     .name {
       font-size: 13px;
@@ -121,11 +119,11 @@
     }
     .dot[data-conn="connected"] {
       background: var(--lime);
-      box-shadow: 0 0 0 3px rgba(198, 255, 74, 0.13), 0 0 9px rgba(198, 255, 74, 0.55);
+      box-shadow: 0 0 0 3px rgba(244, 179, 94, 0.13), 0 0 9px rgba(244, 179, 94, 0.55);
     }
     .dot[data-conn="connecting"] {
       background: var(--cyan);
-      box-shadow: 0 0 0 3px rgba(94, 234, 212, 0.12);
+      box-shadow: 0 0 0 3px rgba(142, 202, 196, 0.12);
       animation: pulse 1.3s ease-in-out infinite;
     }
     .dot[data-conn="error"] {
@@ -170,7 +168,7 @@
       padding: 0 5px;
       border-radius: 999px;
       background: var(--lime);
-      color: #0a0f04;
+      color: #1a1209;
       font-size: 10px;
       font-weight: 700;
       font-variant-numeric: tabular-nums;
@@ -226,25 +224,52 @@
       background: rgba(255, 255, 255, 0.032);
     }
     .agent-row.on {
-      border-color: rgba(198, 255, 74, 0.26);
-      background: rgba(198, 255, 74, 0.06);
+      border-color: rgba(244, 179, 94, 0.26);
+      background: rgba(244, 179, 94, 0.06);
     }
     .agent-copy { flex: 1; min-width: 0; }
     .agent-title { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 620; color: var(--text); }
     .agent-hint { font-size: 10.5px; color: var(--muted); margin-top: 1px; }
-    .access-row { padding-top: 8px; padding-bottom: 8px; }
-    .access-row select {
-      flex: none;
-      max-width: 116px;
-      padding: 5px 7px;
-      border-radius: 8px;
+    .access-row { flex-wrap: wrap; gap: 8px; padding-top: 8px; padding-bottom: 8px; }
+    .access-row .agent-copy { flex: 1 1 100%; }
+    .access-seg {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 2px;
+      width: 100%;
+      padding: 2px;
+      border-radius: 9px;
       border: 1px solid var(--line-strong);
       background: var(--bg-2);
-      color: var(--text);
+    }
+    .access-seg button {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--muted);
       font: inherit;
       font-size: 11px;
+      font-weight: 620;
+      padding: 5px 4px;
+      border-radius: 7px;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease, box-shadow 120ms ease;
     }
-    .access-row select:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+    .access-seg button:hover { color: var(--text); background: rgba(255, 255, 255, 0.06); }
+    .access-seg button:focus-visible { outline: 2px solid var(--lime); outline-offset: 1px; }
+    .access-seg button.is-active {
+      background: rgba(244, 179, 94, 0.16);
+      color: var(--text);
+      box-shadow: inset 0 0 0 1px rgba(244, 179, 94, 0.35);
+    }
+    .access-row[data-mode="read"] .access-seg button.is-active {
+      background: rgba(120, 180, 255, 0.16);
+      box-shadow: inset 0 0 0 1px rgba(120, 180, 255, 0.35);
+    }
+    .access-row[data-mode="full"] .access-seg button.is-active {
+      background: rgba(245, 196, 81, 0.18);
+      box-shadow: inset 0 0 0 1px rgba(245, 196, 81, 0.4);
+    }
     .access-row.full { border-color: rgba(245, 196, 81, 0.34); background: rgba(245, 196, 81, 0.06); }
     .switch { position: relative; display: inline-flex; flex: none; }
     .switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
@@ -268,9 +293,9 @@
     }
     .switch input:checked + .track {
       background: var(--lime);
-      border-color: rgba(198, 255, 74, 0.55);
+      border-color: rgba(244, 179, 94, 0.55);
     }
-    .switch input:checked + .track::after { transform: translateX(14px); background: #0a0f04; }
+    .switch input:checked + .track::after { transform: translateX(14px); background: #1a1209; }
     .switch input:disabled + .track { opacity: 0.55; }
 
     .teach-row { display: flex; gap: 7px; align-items: center; }
@@ -307,7 +332,7 @@
       box-shadow: inset 3px 0 0 rgba(245, 196, 81, 0.6);
       background: rgba(245, 196, 81, 0.06);
     }
-    .card.approval.approved { border-color: rgba(198, 255, 74, 0.3); box-shadow: inset 3px 0 0 rgba(198, 255, 74, 0.65); }
+    .card.approval.approved { border-color: rgba(244, 179, 94, 0.3); box-shadow: inset 3px 0 0 rgba(244, 179, 94, 0.65); }
     .card.approval.denied { border-color: rgba(255, 107, 107, 0.3); box-shadow: inset 3px 0 0 rgba(255, 107, 107, 0.65); }
     .card-top { display: flex; align-items: center; gap: 6px; justify-content: space-between; margin-bottom: 6px; }
     .risk {
@@ -324,7 +349,7 @@
       border: 1px solid transparent;
     }
     .risk::before { content: ""; width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
-    .risk[data-level="low"] { color: #9df5e4; background: rgba(94, 234, 212, 0.09); border-color: rgba(94, 234, 212, 0.2); }
+    .risk[data-level="low"] { color: #9df5e4; background: rgba(142, 202, 196, 0.09); border-color: rgba(142, 202, 196, 0.2); }
     .risk[data-level="medium"] { color: #ffd98a; background: rgba(245, 196, 81, 0.1); border-color: rgba(245, 196, 81, 0.24); }
     .risk[data-level="high"] { color: #ffb18a; background: rgba(255, 130, 80, 0.1); border-color: rgba(255, 130, 80, 0.24); }
     .risk[data-level="critical"] { color: #ff9b9b; background: rgba(255, 107, 107, 0.12); border-color: rgba(255, 107, 107, 0.3); }
@@ -347,7 +372,7 @@
       overflow: auto;
       scrollbar-width: thin;
     }
-    pre.cmd::selection, pre.out::selection { background: rgba(198, 255, 74, 0.25); }
+    pre.cmd::selection, pre.out::selection { background: rgba(244, 179, 94, 0.25); }
     .cmd-wrap .copy {
       position: absolute;
       top: 4px;
@@ -385,8 +410,8 @@
       white-space: nowrap;
     }
     .chip.path { font-family: var(--mono); }
-    .chip.lime { color: #d9ffa0; background: rgba(198, 255, 74, 0.08); border-color: rgba(198, 255, 74, 0.2); }
-    .chip.cyan { color: #b6fff2; background: rgba(94, 234, 212, 0.08); border-color: rgba(94, 234, 212, 0.2); }
+    .chip.lime { color: #ffe2b6; background: rgba(244, 179, 94, 0.08); border-color: rgba(244, 179, 94, 0.2); }
+    .chip.cyan { color: #b6fff2; background: rgba(142, 202, 196, 0.08); border-color: rgba(142, 202, 196, 0.2); }
     .chip.red { color: #ffc0c0; background: rgba(255, 107, 107, 0.1); border-color: rgba(255, 107, 107, 0.24); }
     .reason { margin: 6px 0 0; font-size: 11px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
@@ -412,10 +437,10 @@
     .btn:disabled { opacity: 0.5; cursor: default; transform: none; }
     .btn.primary {
       background: var(--lime);
-      border-color: rgba(198, 255, 74, 0.6);
-      color: #0a0f04;
+      border-color: rgba(244, 179, 94, 0.6);
+      color: #1a1209;
     }
-    .btn.primary:hover { background: #d9ff8c; border-color: #e2ffa2; }
+    .btn.primary:hover { background: #ffd08d; border-color: #ffe0af; }
     .btn.deny { color: #ffb3b3; border-color: rgba(255, 107, 107, 0.24); background: rgba(255, 107, 107, 0.07); }
     .btn.deny:hover { background: rgba(255, 107, 107, 0.14); }
     .btn.ghost { background: transparent; color: var(--muted); border-color: var(--line); }
@@ -461,10 +486,10 @@
       white-space: nowrap;
     }
     .status-chip::before { content: ""; width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
-    .status-chip[data-status="running"], .status-chip[data-status="approved"] { color: #d9ffa0; background: rgba(198, 255, 74, 0.08); border-color: rgba(198, 255, 74, 0.18); }
+    .status-chip[data-status="running"], .status-chip[data-status="approved"] { color: #ffe2b6; background: rgba(244, 179, 94, 0.08); border-color: rgba(244, 179, 94, 0.18); }
     .status-chip[data-status="running"]::before { animation: pulse 1.1s ease-in-out infinite; }
     .status-chip[data-status="awaiting_approval"], .status-chip[data-status="submitting"], .status-chip[data-status="queued"] { color: #ffe3a3; background: rgba(245, 196, 81, 0.09); border-color: rgba(245, 196, 81, 0.2); }
-    .status-chip[data-status="done"] { color: #d9ffa0; }
+    .status-chip[data-status="done"] { color: #ffe2b6; }
     .status-chip[data-status="error"], .status-chip[data-status="denied"] { color: #ffb1b1; background: rgba(255, 107, 107, 0.09); border-color: rgba(255, 107, 107, 0.22); }
     .status-chip[data-status="cancelled"] { color: #ffd79a; background: rgba(245, 196, 81, 0.08); }
     .run-head .grow { flex: 1; }
@@ -566,7 +591,7 @@
       position: absolute;
       inset: 5px;
       border-radius: 5px;
-      border: 1px dashed rgba(198, 255, 74, 0.14);
+      border: 1px dashed rgba(244, 179, 94, 0.14);
     }
     .empty-title { font-size: 11.5px; font-weight: 600; color: var(--muted); }
     .empty-text { font-size: 10.5px; color: var(--faint); max-width: 250px; line-height: 1.5; }
@@ -608,11 +633,32 @@
       cursor: pointer;
       animation: panel-in 180ms ease;
     }
-    .pill:hover { border-color: rgba(198, 255, 74, 0.3); }
-    .pill .mark { font-size: 11px; padding: 3px 5px; border-radius: 6px; }
+    .pill:hover { border-color: rgba(244, 179, 94, 0.3); }
+    .pill .mark { width: 20px; height: 20px; border-radius: 6px; }
+    .pill .mark svg { width: 13px; height: 13px; }
     .pill .label { font-size: 11.5px; font-weight: 650; letter-spacing: 0.2px; }
     .pill .dot { width: 6px; height: 6px; }
     .pill .badge-count { height: 16px; min-width: 16px; font-size: 9px; }
+    .pill .pill-mode {
+      font-size: 9px;
+      font-weight: 720;
+      letter-spacing: 0.5px;
+      padding: 2px 5px;
+      border-radius: 5px;
+      border: 1px solid var(--line-strong);
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--muted);
+    }
+    .pill .pill-mode[data-mode="read"] {
+      color: #c3dcff;
+      border-color: rgba(120, 180, 255, 0.38);
+      background: rgba(120, 180, 255, 0.12);
+    }
+    .pill .pill-mode[data-mode="full"] {
+      color: #f7d79a;
+      border-color: rgba(245, 196, 81, 0.42);
+      background: rgba(245, 196, 81, 0.12);
+    }
 
     .toasts {
       position: fixed;
@@ -674,10 +720,10 @@
       --line: rgba(255, 255, 255, 0.08);
       --muted: #9aa6a0;
       --faint: #84908a;
-      --lime: #c6ff4a;
-      --cyan: #5eead4;
+      --lime: #f4b35e;
+      --cyan: #8ecac4;
       --red: #ff6b6b;
-      --amber: #f5c451;
+      --amber: #e9c36b;
       --mono: "JetBrains Mono", "Cascadia Code", ui-monospace, "SFMono-Regular", Consolas, monospace;
       font-family: "Archivo", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
       font-size: 13px;
@@ -703,15 +749,16 @@
       background: rgba(255, 255, 255, 0.018);
     }
     .mark {
-      display: inline-flex;
-      font-family: var(--mono);
-      font-size: 10px;
-      font-weight: 700;
-      color: #0a0f04;
+      display: grid;
+      place-items: center;
+      width: 25px;
+      height: 25px;
+      flex: none;
+      color: #1a1209;
       background: var(--lime);
-      padding: 2px 5px;
-      border-radius: 5px;
+      border-radius: 7px;
     }
+    .mark svg { width: 16px; height: 16px; }
     .title { font-size: 10.5px; font-weight: 650; letter-spacing: 1px; text-transform: uppercase; color: var(--muted); }
     .spacer { flex: 1; }
     .chip {
@@ -727,7 +774,7 @@
       font-size: 10px;
       white-space: nowrap;
     }
-    .chip.ok { color: #d9ffa0; background: rgba(198, 255, 74, 0.08); border-color: rgba(198, 255, 74, 0.2); }
+    .chip.ok { color: #ffe2b6; background: rgba(244, 179, 94, 0.08); border-color: rgba(244, 179, 94, 0.2); }
     .chip.bad { color: #ffb1b1; background: rgba(255, 107, 107, 0.09); border-color: rgba(255, 107, 107, 0.22); }
     .chip.warn { color: #ffe0a0; background: rgba(245, 196, 81, 0.09); border-color: rgba(245, 196, 81, 0.22); }
     .body { padding: 10px 12px 11px; display: flex; flex-direction: column; gap: 8px; }
@@ -797,8 +844,8 @@
       font-family: inherit;
     }
     .btn:hover { background: rgba(255, 255, 255, 0.085); }
-    .btn.primary { background: var(--lime); border-color: rgba(198, 255, 74, 0.6); color: #0a0f04; }
-    .btn.primary:hover { background: #d9ff8c; border-color: #e2ffa2; }
+    .btn.primary { background: var(--lime); border-color: rgba(244, 179, 94, 0.6); color: #1a1209; }
+    .btn.primary:hover { background: #ffd08d; border-color: #ffe0af; }
     .btn:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
     pre.cmd:focus-visible, pre.out:focus-visible { outline: 2px solid var(--lime); outline-offset: -2px; }
     .btn[hidden] { display: none; }
@@ -930,7 +977,7 @@
       <section class="panel" role="region" aria-label="Arbiter execution panel">
         <header class="hdr" id="drag">
           <div class="brand">
-            <span class="mark" aria-hidden="true">&gt;<span class="cursor">_</span></span>
+            <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5 20.5 6v5.5c0 5.2-3.1 8.6-8.5 10-5.4-1.4-8.5-4.8-8.5-10V6L12 2.5Z"/><path d="M8 11.5h8M12 8.5v6.2"/><circle cx="12" cy="15.5" r="1.3" fill="currentColor" stroke="none"/></svg></span>
             <div class="titles">
               <span class="name">Arbiter</span>
               <span class="status"><span class="dot" id="statusDot" data-conn="disconnected"></span><span id="statusText" aria-live="polite">Offline</span></span>
@@ -975,16 +1022,16 @@
             </label>
           </div>
 
-          <div class="agent-row access-row" id="accessRow" hidden>
+          <div class="agent-row access-row" id="accessRow" data-mode="ask" hidden>
             <div class="agent-copy">
               <div class="agent-title">Access</div>
               <div class="agent-hint" id="accessHint">Ask before every command.</div>
             </div>
-            <select id="accessMode" aria-label="Access mode" aria-describedby="accessHint">
-              <option value="ask">Ask each</option>
-              <option value="read">Read-only</option>
-              <option value="full">Full access</option>
-            </select>
+            <div class="access-seg" id="accessMode" role="radiogroup" aria-label="Access mode" aria-describedby="accessHint">
+              <button type="button" role="radio" data-access="ask" aria-checked="true" title="Ask before every command">Ask</button>
+              <button type="button" role="radio" data-access="read" aria-checked="false" title="Run read-only commands, deny anything that can change your PC">Read</button>
+              <button type="button" role="radio" data-access="full" aria-checked="false" title="Run every non-critical command without a card">Full</button>
+            </div>
           </div>
 
           <div class="teach-row" id="teachRow" hidden>
@@ -1025,9 +1072,10 @@
       </section>
 
       <button class="pill" id="pill" type="button" hidden aria-label="Open Arbiter panel">
-        <span class="mark" aria-hidden="true">&gt;_</span>
+        <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5 20.5 6v5.5c0 5.2-3.1 8.6-8.5 10-5.4-1.4-8.5-4.8-8.5-10V6L12 2.5Z"/><path d="M8 11.5h8M12 8.5v6.2"/><circle cx="12" cy="15.5" r="1.3" fill="currentColor" stroke="none"/></svg></span>
         <span class="dot" id="pillDot" data-conn="disconnected"></span>
         <span class="label">Arbiter</span>
+        <span class="pill-mode" id="pillMode" data-mode="ask" hidden>ASK</span>
         <span class="badge-count" id="pillCount" hidden>0</span>
       </button>
       <div class="toasts" id="toasts" aria-live="polite" aria-atomic="false"></div>
@@ -1079,6 +1127,7 @@
       settingsBtn: $("settingsBtn"),
       pill: $("pill"),
       pillDot: $("pillDot"),
+      pillMode: $("pillMode"),
       pillCount: $("pillCount"),
       toasts: $("toasts"),
     };
@@ -1274,8 +1323,27 @@
       callbacks.onToggleAgent?.(ui.agentToggle.checked);
     });
 
-    ui.accessMode.addEventListener("change", () => {
-      callbacks.onAccessMode?.(ui.accessMode.value);
+    ui.accessMode.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-access]");
+      if (!button) return;
+      callbacks.onAccessMode?.(button.dataset.access);
+    });
+
+    ui.accessMode.addEventListener("keydown", (event) => {
+      const keys = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"];
+      if (!keys.includes(event.key)) return;
+      const buttons = [...ui.accessMode.querySelectorAll("[data-access]")];
+      const current = buttons.findIndex((button) => button.getAttribute("aria-checked") === "true");
+      let next = current;
+      if (event.key === "Home") next = 0;
+      else if (event.key === "End") next = buttons.length - 1;
+      else {
+        const step = event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1;
+        next = (current + step + buttons.length) % buttons.length;
+      }
+      event.preventDefault();
+      buttons[next].focus();
+      callbacks.onAccessMode?.(buttons[next].dataset.access);
     });
 
     ui.teachBtn.addEventListener("click", () => callbacks.onTeach?.());
@@ -2042,14 +2110,25 @@
           : "Enable to let the AI request commands.";
         ui.teachRow.hidden = !state.agentMode;
         ui.accessRow.hidden = !state.agentMode;
+        ui.pillMode.hidden = !state.agentMode;
         renderSections();
       },
 
       setAccessMode(mode) {
         const value = ["ask", "read", "full"].includes(mode) ? mode : "ask";
         state.accessMode = value;
-        ui.accessMode.value = value;
+        ui.accessRow.dataset.mode = value;
         ui.accessRow.classList.toggle("full", value === "full");
+        if (ui.pillMode) {
+          ui.pillMode.dataset.mode = value;
+          ui.pillMode.textContent = value === "full" ? "FULL" : value === "read" ? "READ" : "ASK";
+          ui.pillMode.hidden = !state.agentMode;
+        }
+        for (const button of ui.accessMode.querySelectorAll("[data-access]")) {
+          const active = button.dataset.access === value;
+          button.classList.toggle("is-active", active);
+          button.setAttribute("aria-checked", active ? "true" : "false");
+        }
         ui.accessHint.textContent =
           value === "full"
             ? "Runs commands without a card. Critical commands still stay blocked."
@@ -2156,7 +2235,7 @@
 
       wrap.innerHTML = `
         <div class="hdr">
-          <span class="mark" aria-hidden="true">&gt;_</span>
+          <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5 20.5 6v5.5c0 5.2-3.1 8.6-8.5 10-5.4-1.4-8.5-4.8-8.5-10V6L12 2.5Z"/><path d="M8 11.5h8M12 8.5v6.2"/><circle cx="12" cy="15.5" r="1.3" fill="currentColor" stroke="none"/></svg></span>
           <span class="title">Arbiter result</span>
           <span class="spacer"></span>
           ${exitChip}

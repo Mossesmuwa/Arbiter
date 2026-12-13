@@ -17,10 +17,27 @@ import { SessionManager } from '../src/engine/sessions.js';
 import { SystemService } from '../src/engine/system.js';
 import { assertInsideRoots, isPathInside } from '../src/util/paths.js';
 import { redactEntry, redactSecrets } from '../src/util/redact.js';
+import { isSamePath, joinPath, normalizePathKey, pathSegments } from '../public/assets/format.js';
 
 function tempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), `${prefix}-`));
 }
+
+test('browser path helpers preserve POSIX separators and case', () => {
+  assert.equal(joinPath('C:\\Users\\you', 'project'), 'C:\\Users\\you\\project');
+  assert.equal(joinPath('/home/user', 'project', 'linux'), '/home/user/project');
+  assert.equal(joinPath('/', 'project', 'linux'), '/project');
+  assert.equal(normalizePathKey('/', 'linux'), '/');
+  assert.equal(isSamePath('C:\\Users\\you', 'c:/users/you', 'win32'), true);
+  assert.equal(normalizePathKey('/Home/User/', 'linux'), '/Home/User');
+  assert.equal(isSamePath('/Home/User', '/home/user', 'linux'), false);
+  assert.deepEqual(pathSegments('/home/user/project', 'linux'), [
+    { label: '/', path: '/' },
+    { label: 'home', path: '/home' },
+    { label: 'user', path: '/home/user' },
+    { label: 'project', path: '/home/user/project' },
+  ]);
+});
 
 test('risk engine: read-only commands are low risk', () => {
   for (const command of ['Get-Date', 'Get-ChildItem C:\\Users', 'Get-Process | Where-Object { $_.CPU -gt 1 }', 'Format-Table', 'git status', 'node --version']) {
@@ -59,8 +76,27 @@ test('risk engine: short encoded-command flags are critical and not read-only', 
     assert.equal(risk.level, 'critical', `${flag} should be critical`);
     assert.equal(risk.readOnly, false, `${flag} should never be read-only`);
     assert.ok(risk.tags.includes('security'), `${flag} should be tagged security`);
-    assert.ok(risk.reasons.some((reason) => /base64-encoded/.test(reason)), `${flag} should explain the encoded payload`);
+    assert.ok(risk.reasons.some((reason) => /base64-encoded/.test(reason)), `${flag} should explain the encoded attempt`);
   }
+  assert.equal(analyzeCommand('powershell -e AQ', 'powershell').level, 'critical');
+});
+
+test('risk engine: nested shells and system-targeted deletes stay high risk', () => {
+  for (const command of ['cmd /c dir', 'bash -c "ls"']) {
+    const risk = analyzeCommand(command, 'powershell');
+    assert.equal(risk.level, 'high', `${command} should not hide behind an unknown wrapper`);
+    assert.equal(risk.readOnly, false, `${command} should not be auto-approved`);
+    assert.ok(risk.tags.includes('code'));
+  }
+  for (const command of [
+    'cmd /c del C:\\Windows\\System32\\config\\SAM',
+    'cmd /c rmdir /s /q C:\\Windows',
+  ]) {
+    const risk = analyzeCommand(command, 'powershell');
+    assert.equal(risk.level, 'critical', `${command} should be blocked by default`);
+    assert.equal(risk.readOnly, false);
+  }
+  assert.equal(analyzeCommand('Get-ChildItem -ErrorAction Stop', 'powershell').level, 'low');
 });
 
 test('risk engine: inline code escapes are never read-only', () => {
@@ -147,7 +183,7 @@ test('config: token, roots, and safe updates persist', () => {
     const config = new Config({ dataDir: dir });
     config.load();
     assert.ok(config.token.length >= 24);
-    assert.ok(config.allowedRoots.length >= 1);
+    assert.deepEqual(config.allowedRoots, []);
     assert.deepEqual(config.network.allowHosts, []);
     assert.equal(config.network.maxBytes, 524_288);
     const token = config.token;
@@ -181,6 +217,32 @@ test('config: token, roots, and safe updates persist', () => {
   }
 });
 
+test('config: new installs stay rootless until a folder is chosen', async () => {
+  const dir = tempDir('arbiter-config-rootless');
+  try {
+    const config = new Config({ dataDir: dir });
+    config.load();
+    assert.deepEqual(config.allowedRoots, []);
+
+    const workspace = path.join(dir, 'workspace');
+    config.update({ allowedRoots: [workspace] });
+    assert.deepEqual(config.allowedRoots, [workspace]);
+    config.update({ allowedRoots: [] });
+    assert.deepEqual(config.allowedRoots, []);
+
+    const reloaded = new Config({ dataDir: dir });
+    reloaded.load();
+    assert.deepEqual(reloaded.allowedRoots, []);
+
+    const files = new FileService({ config: reloaded, platform: {}, engine: null, logger: null, audit: null });
+    await assert.rejects(() => files.resolve(os.homedir()), (error) => error.code === 'no-roots');
+    const engine = new ExecutionEngine({ config: reloaded, platform: {}, logger: null, audit: { tail: () => [] } });
+    assert.throws(() => engine.resolveCwd(), /No allowed roots are configured/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('config: old files without a network section get safe defaults', () => {
   const dir = tempDir('arbiter-config-old');
   try {
@@ -192,6 +254,7 @@ test('config: old files without a network section get safe defaults', () => {
     );
     const config = new Config({ dataDir: dir });
     config.load();
+    assert.deepEqual(config.allowedRoots, [path.join(dir, 'workspace')]);
     assert.deepEqual(config.network, {
       allowHosts: [],
       maxBytes: 524_288,
@@ -199,6 +262,18 @@ test('config: old files without a network section get safe defaults', () => {
       followRedirects: 3,
     });
     assert.equal(config.autoApproveReadOnly, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('config: legacy files without roots do not inherit home-folder access', () => {
+  const dir = tempDir('arbiter-config-no-roots');
+  try {
+    fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ autoApproveReadOnly: true }), 'utf8');
+    const config = new Config({ dataDir: dir });
+    config.load();
+    assert.deepEqual(config.allowedRoots, []);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

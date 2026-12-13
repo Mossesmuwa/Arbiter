@@ -2,7 +2,7 @@
   "name": "arbiter-local",
   "version": "0.1.0",
   "private": true,
-  "description": "Arbiter - human-approved execution for AI. A local Windows execution bridge for AI chat.",
+  "description": "Arbiter - human-approved execution for AI on your own machine.",
   "type": "module",
   "license": "MIT",
   "engines": {

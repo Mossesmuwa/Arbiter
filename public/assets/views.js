@@ -179,12 +179,14 @@ function entryDetail(entry) {
   return entry.command || entry.path || entry.targetPath || entry.title || entry.message || kindLabel(entry.kind);
 }
 
-function isPathWithin(path, root) {
-  const a = normalizePathKey(path);
-  const b = normalizePathKey(root);
+function isPathWithin(path, root, platform) {
+  const a = normalizePathKey(path, platform);
+  const b = normalizePathKey(root, platform);
   if (!a || !b) return false;
   if (a === b) return true;
-  return a.startsWith(`${b}\\`);
+  const separator = platform === "win32" ? "\\" : "/";
+  const prefix = platform !== "win32" && b === "/" ? "/" : `${b}${separator}`;
+  return a.startsWith(prefix);
 }
 
 /* ---------- Overview ---------- */
@@ -270,7 +272,7 @@ export function renderOverview(ctx) {
         iconName: "activity",
         title: "No activity yet",
         message: "Approvals, commands, and file operations will appear here as they happen.",
-        actions: [{ label: "Review approvals", class: "btn btn-sm btn-lime-ghost", onClick: () => ctx.navigate("approvals") }],
+        actions: [{ label: "View history", class: "btn btn-sm btn-lime-ghost", onClick: () => ctx.navigate("history") }],
       });
 
   const activityPanel = panel({
@@ -280,6 +282,96 @@ export function renderOverview(ctx) {
     body: activityList,
     flush: Boolean(activity.length),
   });
+
+  const priorityApprovals = Array.from(state.approvals.values()).sort((a, b) => {
+    const riskOrder = { critical: 0, high: 1, medium: 2, low: 3, unknown: 4 };
+    const riskDiff = (riskOrder[a.risk?.level] ?? 4) - (riskOrder[b.risk?.level] ?? 4);
+    if (riskDiff !== 0) return riskDiff;
+    return (toNumber(a.createdAt, 0) || 0) - (toNumber(b.createdAt, 0) || 0);
+  });
+  const priorityQueue = priorityApprovals.length
+    ? h("section", { class: "overview-queue", "aria-labelledby": "overview-queue-title" },
+        h("div", { class: "overview-queue-head" },
+          h("div", null,
+            h("span", { class: "queue-kicker" }, icon("shield", { size: 13 }), "NEEDS YOUR DECISION"),
+            h("h2", { id: "overview-queue-title", text: `${priorityApprovals.length} ${priorityApprovals.length === 1 ? "request" : "requests"} waiting` }),
+            h("p", { text: "Check the command and risk before it runs." }),
+          ),
+          priorityApprovals.length > 2
+            ? h("button", { type: "button", class: "btn btn-sm", onClick: () => ctx.navigate("approvals") }, "View all", icon("arrowRight", { size: 12 }))
+            : null,
+        ),
+        h("div", { class: "approval-grid overview-approval-grid" }, priorityApprovals.slice(0, 2).map((approval) => renderApprovalCard(ctx, approval))),
+      )
+    : null;
+
+  const firstRun = Boolean(
+    state.history.loaded &&
+    !state.history.error &&
+    state.history.entries.length === 0 &&
+    state.approvals.size === 0 &&
+    state.runs.size === 0,
+  );
+  const hasWorkspace = state.config.allowedRoots.length > 0 || state.config.projects.length > 0;
+  const setupPanel = h("section", { class: "setup-panel", "aria-labelledby": "setup-title" },
+    h("div", { class: "setup-heading" },
+      h("span", { class: "setup-kicker" }, icon("terminal", { size: 14 }), "FIRST TIME HERE"),
+      h("h2", { id: "setup-title", text: hasWorkspace ? "Get your first command running" : "Choose a project for Arbiter" }),
+      h("p", { text: hasWorkspace
+        ? "Pair the browser extension with this service, then review each proposed command here."
+        : "Fresh installs start with no file access. Add one project folder before using files or running commands." }),
+    ),
+    h("ol", { class: "setup-steps" },
+      h("li", null,
+        h("span", { class: "setup-step-number", "aria-hidden": "true", text: "01" }),
+        h("div", null,
+          h("strong", { text: hasWorkspace ? "Pair the extension" : "Add a project folder" }),
+          h("p", { text: hasWorkspace
+            ? "Install and pin Arbiter, then pair it with this service."
+            : "Enter the folder path in Settings. Other files stay out of reach." }),
+        ),
+      ),
+      h("li", null,
+        h("span", { class: "setup-step-number", "aria-hidden": "true", text: "02" }),
+        h("div", null,
+          h("strong", { text: hasWorkspace ? "Turn it on for your chat" : "Pair and enable the extension" }),
+          h("p", { text: hasWorkspace
+            ? "Use the toolbar switch, then open or reload your AI chat."
+            : "Pair it with this service, then use the toolbar switch only when you need it." }),
+        ),
+      ),
+      h("li", null,
+        h("span", { class: "setup-step-number", "aria-hidden": "true", text: "03" }),
+        h("div", null,
+          h("strong", { text: "Stay in control" }),
+          h("p", { text: "Turn on Agent mode in the chat HUD. Ask mode keeps every command behind your approval." }),
+        ),
+      ),
+    ),
+    h("div", { class: "setup-footer" },
+      h("div", { class: "setup-safety" },
+        icon("shield", { size: 15 }),
+        h("span", { text: "Nothing runs until you approve it in Ask mode." }),
+      ),
+      h("div", { class: "setup-actions" },
+        h("button", {
+          type: "button",
+          class: "btn btn-primary",
+          onClick: () => hasWorkspace ? ctx.pairExtension() : ctx.navigate("settings"),
+        }, icon(hasWorkspace ? "link" : "folderOpen", { size: 14 }), hasWorkspace ? "Pair extension" : "Add project folder"),
+        h("button", {
+          type: "button",
+          class: "btn",
+          onClick: () => hasWorkspace ? ctx.openGuide() : ctx.pairExtension(),
+        }, hasWorkspace ? "Install & setup guide" : "Pair extension"),
+      ),
+    ),
+    !hasWorkspace
+      ? h("div", { class: "setup-optional" },
+          h("span", { class: "setup-optional-copy" }, "Until you add a folder, file tools and command working directories stay unavailable."),
+        )
+      : null,
+  );
 
   const quickActions = h("div", { class: "quick-actions" },
     h("a", { class: "quick-action", href: "https://abliterator.ai/", target: "_blank", rel: "noopener noreferrer" },
@@ -294,15 +386,22 @@ export function renderOverview(ctx) {
       h("span", { class: "quick-icon", "aria-hidden": "true" }, icon("copy", { size: 15 })),
       h("span", { class: "quick-copy" },
         h("span", { class: "quick-title", text: "Copy pairing token" }),
-        h("span", { class: "quick-sub", text: "For the Firefox extension" }),
+        h("span", { class: "quick-sub", text: "For your browser extension" }),
       ),
       h("span", { class: "quick-chevron", "aria-hidden": "true" }, icon("chevronRight", { size: 14 })),
     ),
-    h("button", { type: "button", class: "quick-action", dataset: { accent: "lime" }, disabled: !connectedNow || state.emergency.engaged, onClick: () => ctx.runTest() },
+    h("button", {
+      type: "button",
+      class: "quick-action",
+      dataset: { accent: "lime" },
+      disabled: !connectedNow || state.emergency.engaged || !hasWorkspace,
+      title: hasWorkspace ? "Run a harmless test command" : "Choose an allowed project folder first",
+      onClick: () => ctx.runTest(),
+    },
       h("span", { class: "quick-icon", "aria-hidden": "true" }, icon("play", { size: 15 })),
       h("span", { class: "quick-copy" },
         h("span", { class: "quick-title", text: "Run test command" }),
-        h("span", { class: "quick-sub", text: "Verify local execution end to end" }),
+        h("span", { class: "quick-sub", text: hasWorkspace ? "Verify local execution end to end" : "Choose an allowed project folder first" }),
       ),
       h("span", { class: "quick-chevron", "aria-hidden": "true" }, icon("chevronRight", { size: 14 })),
     ),
@@ -310,7 +409,7 @@ export function renderOverview(ctx) {
       h("span", { class: "quick-icon", "aria-hidden": "true" }, icon("download", { size: 15 })),
       h("span", { class: "quick-copy" },
         h("span", { class: "quick-title", text: "Extension guide" }),
-        h("span", { class: "quick-sub", text: "Install and pair Firefox" }),
+        h("span", { class: "quick-sub", text: "Install and pair the extension" }),
       ),
       h("span", { class: "quick-chevron", "aria-hidden": "true" }, icon("chevronRight", { size: 14 })),
     ),
@@ -333,7 +432,12 @@ export function renderOverview(ctx) {
     ),
   );
 
+  if (firstRun) {
+    return h("div", { class: "view-stack overview-first-run" }, setupPanel);
+  }
+
   return h("div", { class: "view-stack" },
+    priorityQueue,
     stats,
     h("div", { class: "overview-grid" }, activityPanel, h("div", { class: "overview-side" }, quickPanel)),
     safety,
@@ -451,9 +555,9 @@ function renderApprovalCard(ctx, approval) {
         type: "button",
         class: "btn btn-sm btn-lime-ghost",
         disabled,
-        title: "Approve this exact command or path until the service restarts",
+        title: "Approve this exact command or path for up to 12 hours; restarting Arbiter clears it",
         onClick: () => ctx.approve(approval.approvalId, "approve", "session"),
-      }, icon("check", { size: 12 }), "For session"),
+      }, icon("check", { size: 12 }), "For 12h"),
       h("button", {
         type: "button",
         class: "btn btn-sm btn-primary",
@@ -520,7 +624,7 @@ export function renderRuns(ctx) {
             : "Run a test command from here, or ask the AI to run something through the extension. Approvals and live output will appear in this view.",
           actions: state.emergency.engaged
             ? [{ label: "Reset emergency stop", class: "btn btn-sm btn-lime-ghost", onClick: () => ctx.resetEmergency() }]
-            : [{ label: "Run test command", class: "btn btn-sm btn-primary", icon: "play", onClick: () => ctx.runTest() }],
+            : [{ label: "Run test command", class: "btn btn-sm btn-primary", icon: "play", disabled: !connected(ctx), title: connected(ctx) ? "" : "Reconnect to Arbiter before running a command.", onClick: () => ctx.runTest() }],
         }),
       }),
     );
@@ -668,7 +772,7 @@ export function renderFiles(ctx) {
 
 function renderRootItem(ctx, root, currentPath) {
   const rootPath = toText(root.path);
-  const active = isPathWithin(currentPath, rootPath);
+  const active = isPathWithin(currentPath, rootPath, ctx.state.server?.platform || ctx.state.boot?.platform || "win32");
   const name = root.kind === "project" ? toText(root.name, basename(rootPath)) : basename(rootPath) || rootPath;
   return h("button", {
     type: "button",
@@ -687,7 +791,7 @@ function renderRootItem(ctx, root, currentPath) {
 
 function renderProjectItem(ctx, project, currentPath) {
   const projectPath = toText(project.path);
-  const active = isPathWithin(currentPath, projectPath);
+  const active = isPathWithin(currentPath, projectPath, ctx.state.server?.platform || ctx.state.boot?.platform || "win32");
   const name = toText(project.name, basename(projectPath));
   return h("div", { class: `root-item has-action${active ? " is-active" : ""}` },
     h("button", {
@@ -719,11 +823,12 @@ function renderBreadcrumb(ctx, path) {
   if (!path) {
     return h("nav", { class: "breadcrumb", "aria-label": "Breadcrumb" }, h("span", { class: "crumb", text: "No location selected" }));
   }
-  const segments = pathSegments(path);
+  const platform = ctx.state.server?.platform || ctx.state.boot?.platform || "win32";
+  const segments = pathSegments(path, platform);
   if (!segments.length) segments.push({ label: path, path });
   const nodes = [];
   segments.forEach((segment, index) => {
-    if (index > 0) nodes.push(h("span", { class: "crumb-sep", "aria-hidden": "true", text: "\\" }));
+    if (index > 0) nodes.push(h("span", { class: "crumb-sep", "aria-hidden": "true", text: platform === "win32" ? "\\" : "/" }));
     const isLast = index === segments.length - 1;
     nodes.push(h("button", {
       type: "button",
@@ -772,7 +877,14 @@ function renderFileBody(ctx, files, path) {
       iconName: "folderOpen",
       title: "This folder is empty",
       message: "There are no visible files or subfolders here. Hidden system entries may be omitted by the service.",
-      actions: [{ label: "New folder", class: "btn btn-sm btn-lime-ghost", icon: "plus", onClick: () => ctx.newFolder() }],
+      actions: [{
+        label: "New folder",
+        class: "btn btn-sm btn-lime-ghost",
+        icon: "plus",
+        disabled: !connected(ctx) || ctx.state.emergency.engaged,
+        title: ctx.state.emergency.engaged ? "Reset the emergency stop before changing files." : connected(ctx) ? "" : "Reconnect to Arbiter before changing files.",
+        onClick: () => ctx.newFolder(),
+      }],
     });
   }
 
@@ -1054,16 +1166,17 @@ export function renderSettings(ctx) {
   const port = state.boot?.port ?? state.server?.port ?? 17373;
   const serviceUrl = `http://127.0.0.1:${port}/`;
   const roots = asArray(config.allowedRoots);
+  const projectRoots = asArray(config.projects);
   const disabled = !connected(ctx);
   const ext = state.extension || {};
 
-  const pairingCard = settingsPanel("Pairing", "Hand the local token to the Firefox extension — it never goes in a URL.", h("div", { class: "settings-stack" },
+  const pairingCard = settingsPanel("Pairing", "Connect your browser extension. The local token is never put in a URL.", h("div", { class: "settings-stack" },
     h("div", { class: "token-line" },
       h("code", { class: "token-box", text: token || "No token available from this session", title: token || "" }),
       h("button", { type: "button", class: "btn btn-sm", disabled: !token, onClick: () => ctx.copyToken() }, icon("copy", { size: 12 }), "Copy"),
     ),
     h("div", { class: "pair-actions" },
-      h("button", { type: "button", class: "btn btn-primary", disabled: !token, onClick: () => ctx.pairExtension() }, icon("link", { size: 15 }), "Pair Firefox extension"),
+      h("button", { type: "button", class: "btn btn-primary", disabled: !token, onClick: () => ctx.pairExtension() }, icon("link", { size: 15 }), "Pair browser extension"),
       h("button", { type: "button", class: "btn", disabled: !token, onClick: () => ctx.copyPairingDetails() }, icon("copy", { size: 14 }), "Copy pairing details"),
       h("span", { class: "chip", text: `port ${port}` }),
       h("span", { class: "chip chip-cyan", text: "role: control" }),
@@ -1071,16 +1184,20 @@ export function renderSettings(ctx) {
     state.pairHint
       ? h("div", { class: "pair-hint", role: "status" },
           icon("checkCircle", { size: 14 }),
-          h("span", null, h("strong", { text: "Pairing signal sent." }), " Keep the Firefox extension installed — it receives the token from this handshake. If nothing happens, use the manual steps or copy the token."),
+          h("span", null, h("strong", { text: "Pairing signal sent." }), " Keep the browser extension installed — it receives the token from this handshake. If nothing happens, use the manual steps or copy the token."),
         )
       : null,
     h("details", { class: "manual-pair" },
       h("summary", { text: "Manual pairing steps" }),
       h("ol", { class: "manual-steps" },
-        h("li", { text: "Keep the Arbiter Firefox extension installed and enabled." }),
+        h("li", { text: "Keep the Arbiter extension installed and enabled in your browser." }),
         h("li", null, "Open the extension’s pairing panel, paste the token above and port ", h("code", { text: String(port) }), ", then save."),
         h("li", null, "Open ", h("a", { href: "https://abliterator.ai/", target: "_blank", rel: "noopener noreferrer" }, "abliterator.ai"), " and confirm the HUD reports Connected."),
-        h("li", null, "If the extension is not installed, ", ext.available ? h("a", { href: "/download/extension.xpi", download: "" }, "download the signed XPI") : "build it with npm run build:xpi, then install it in Firefox", " and reload the chat page."),
+        h("li", null,
+          "If the extension is not installed, ",
+          ext.available ? h("a", { href: "/download/extension.xpi", download: "" }, "download the Firefox XPI") : "build it for Firefox with npm run build:xpi",
+          " (unsigned; Firefox release requires a signed add-on) or for Chrome/Brave with npm run build:chromium, then reload the chat page.",
+        ),
       ),
       h("div", { class: "settings-actions", style: { marginTop: "10px" } },
         h("button", { type: "button", class: "btn btn-sm", disabled: !token, onClick: () => ctx.copy(`${token}`, "Token copied") }, icon("copy", { size: 12 }), "Copy token"),
@@ -1088,7 +1205,7 @@ export function renderSettings(ctx) {
       ),
     ),
     notice({ tone: "warn", iconName: "shield", title: "Keep this token private.", message: "Anyone with the token and local access can request commands. The service only listens on 127.0.0.1." }),
-  ), { className: "span-2" });
+  ));
 
   const executionCard = settingsPanel("Execution policy", "Controls applied by the local service, not just this panel.", h("div", null,
     switchRow({
@@ -1101,8 +1218,8 @@ export function renderSettings(ctx) {
     }),
     switchRow({
       id: "setting-notifications",
-      title: "Windows notifications",
-      description: "Let the service show a native toast for new approvals and long-running command completion.",
+      title: "Desktop notifications",
+      description: "Show a desktop notification when a new approval arrives or a long command finishes.",
       checked: config.notifications !== false,
       disabled: disabled || state.configPending,
       onChange: (checked) => ctx.setConfig({ notifications: checked }),
@@ -1133,7 +1250,7 @@ export function renderSettings(ctx) {
     ),
   ));
 
-  const startupCard = settingsPanel("Startup", "Start the local service when you sign in to Windows.", h("div", null,
+  const startupCard = settingsPanel("Startup", "Start the local service when you sign in to this device.", h("div", null,
     switchRow({
       id: "setting-startup",
       title: "Launch Arbiter at sign-in",
@@ -1149,7 +1266,8 @@ export function renderSettings(ctx) {
     notice({ iconName: "info", message: "Startup is managed by the operating system. This toggle asks the service to update its own startup entry (HKCU Run on Windows, XDG autostart or a systemd user unit on Linux)." }),
   ));
 
-  const addRootInput = h("input", { class: "input input-mono", id: "add-root-path", placeholder: "C:\\Users\\you\\projects", autocomplete: "off", spellcheck: "false", disabled });
+  const isWindows = (state.server?.platform ?? state.boot?.platform) === "win32";
+  const addRootInput = h("input", { class: "input input-mono", id: "add-root-path", placeholder: isWindows ? "C:\\Users\\you\\projects" : "/home/you/projects", autocomplete: "off", spellcheck: "false", disabled });
   const rootsCard = settingsPanel("Allowed roots", "Folders the service may read or write inside. Projects are additional named roots.", h("div", { class: "settings-stack" },
     roots.length
       ? h("div", { class: "roots-list" }, roots.map((root) => h("div", { class: "root-row" },
@@ -1168,9 +1286,17 @@ export function renderSettings(ctx) {
       ),
       h("button", { type: "submit", class: "btn btn-sm btn-primary", disabled }, icon("plus", { size: 12 }), "Add root"),
     ),
-    h("span", { class: "field-hint", text: "Use an absolute Windows path. Removing a root does not delete files; it only revokes access. Mutating operations still require approval." }),
-    notice({ tone: "warn", iconName: "warning", message: "Removing the last root leaves the service unable to browse files until a new root is added." }),
-  ), { className: "span-2" });
+    h("span", { class: "field-hint", text: "Use an absolute path. Removing a root does not delete files; it only revokes access. Mutating operations still require approval." }),
+    notice({
+      tone: roots.length || projectRoots.length ? "warn" : "info",
+      iconName: roots.length || projectRoots.length ? "warning" : "info",
+      message: !roots.length && !projectRoots.length
+        ? "No folders are accessible yet. Add a project or allowed root before using files or running commands."
+        : roots.length === 1 && !projectRoots.length
+          ? "Removing the last allowed root leaves the service unable to browse files until another folder is added."
+          : "Removing a root only revokes access to that folder. Projects are additional named roots.",
+    }),
+  ));
 
   const mcpSnippet = typeof ctx.getMcpSnippet === "function" ? ctx.getMcpSnippet() : "";
   const mcpCard = settingsPanel("MCP server", "Connect a local MCP client to the same approval and execution engine.", h("div", { class: "settings-stack" },
@@ -1199,7 +1325,7 @@ export function renderSettings(ctx) {
     notice({ tone: "warn", iconName: "warning", title: "Port changes require a service restart.", message: "Changing the listening port is a service configuration step. Restart Arbiter, then reload this panel; it reconnects to the new port from /api/bootstrap." }),
   ));
 
-  const extCard = settingsPanel("Firefox extension", "Install the helper that teaches the AI the arbiter tool fence and relays approvals.", h("div", { class: "settings-stack" },
+  const extCard = settingsPanel("Browser extension", "Install the helper that teaches the AI the Arbiter tool fence and relays approvals.", h("div", { class: "settings-stack" },
     ext.checking
       ? h("div", { class: "loading-block", style: { minHeight: "74px" } }, h("span", { class: "spinner" }), "Checking for a downloadable build…")
       : ext.available
@@ -1207,11 +1333,11 @@ export function renderSettings(ctx) {
             h("span", { class: "quick-icon", "aria-hidden": "true" }, icon("download", { size: 15 })),
             h("span", { class: "quick-copy" },
               h("span", { class: "quick-title", text: "Download extension.xpi" }),
-              h("span", { class: "quick-sub", text: "Install in Firefox via Add-ons → Install From File" }),
+              h("span", { class: "quick-sub", text: "Firefox package · unsigned; release builds require signing" }),
             ),
             h("span", { class: "quick-chevron", "aria-hidden": "true" }, icon("arrowRight", { size: 14 })),
           )
-        : notice({ iconName: "info", title: "No signed build is being served.", message: "Build it with npm run build:xpi, install it in Firefox, then restart the service. The panel will show the download link when /download/extension.xpi is present." }),
+        : notice({ iconName: "info", title: "No Firefox XPI is being served.", message: "Build Firefox with npm run build:xpi (unsigned; release Firefox requires signing). For Chrome or Brave, run npm run build:chromium and load dist\\chromium as an unpacked extension." }),
     h("div", { class: "settings-actions" },
       h("button", { type: "button", class: "btn btn-sm", disabled: ext.checking, onClick: () => ctx.probeExtension() }, icon("refresh", { size: 12 }), "Check again"),
       h("button", { type: "button", class: "btn btn-sm", onClick: () => ctx.openGuide() }, icon("download", { size: 12 }), "Installation guide"),
@@ -1220,15 +1346,27 @@ export function renderSettings(ctx) {
   ));
 
   return h("div", { class: "view-stack" },
-    sectionIntro("Settings", "Pairing, execution policy, filesystem roots, and service preferences.", null),
+    sectionIntro("Settings", "Pair the extension and choose which folders it can access. Less-used controls are below.", null),
     h("div", { class: "settings-grid" },
       pairingCard,
-      executionCard,
-      startupCard,
       rootsCard,
-      mcpCard,
-      serviceCard,
-      extCard,
+    ),
+    h("details", { class: "settings-advanced" },
+      h("summary", { class: "settings-advanced-summary" },
+        h("span", { class: "settings-advanced-icon", "aria-hidden": "true" }, icon("settings", { size: 15 })),
+        h("span", { class: "settings-advanced-copy" },
+          h("strong", { text: "Advanced settings" }),
+        h("span", { text: "Execution policy, startup, MCP, service details, and browser install" }),
+        ),
+        h("span", { class: "settings-advanced-indicator", "aria-hidden": "true" }, icon("chevronDown", { size: 14 })),
+      ),
+      h("div", { class: "settings-grid settings-advanced-grid" },
+        executionCard,
+        startupCard,
+        mcpCard,
+        serviceCard,
+        extCard,
+      ),
     ),
   );
 }

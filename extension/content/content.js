@@ -10,7 +10,7 @@
  *  - inject a result card into the conversation and optionally send a tagged
  *    follow-up message so the AI can continue with real output
  */
-(() => {
+(async () => {
   if (window.top !== window) return;
   if (globalThis.__arbiterContentLoaded) return;
 
@@ -20,6 +20,14 @@
   if (!hostname || isLocalhost) return;
   if (!/^https?:$/.test(location.protocol)) return;
   if (!globalThis.ArbiterAdapters || !globalThis.ArbiterHUD) return;
+
+  try {
+    const stored = await browser.storage.local.get(["arbiter.extensionEnabled"]);
+    if (!stored || stored["arbiter.extensionEnabled"] !== true) return;
+  } catch (error) {
+    console.error("Arbiter: could not read extension activation setting", error);
+    return;
+  }
 
   globalThis.__arbiterContentLoaded = true;
 
@@ -202,6 +210,27 @@
     saveExecutedSoon();
   }
 
+  /* A small in-memory event log for support. It survives debugScan overwrites,
+   * so "why did nothing happen?" has an answer that does not need a debugger.
+   * Bounded and never persisted; page scripts cannot reach the isolated world. */
+  const notes = [];
+  function note(event, extra) {
+    try {
+      const entry = { at: Date.now(), event };
+      if (extra && typeof extra === "object") {
+        for (const [key, value] of Object.entries(extra)) {
+          if (value === undefined) continue;
+          entry[key] = typeof value === "string" ? value.slice(0, 200) : value;
+        }
+      }
+      notes.push(entry);
+      if (notes.length > 80) notes.splice(0, notes.length - 80);
+      globalThis.__arbiterNotes = notes;
+    } catch {
+      /* diagnostics must never break detection */
+    }
+  }
+
   function clip(value, max) {
     const text = String(value == null ? "" : value);
     return text.length > max ? text.slice(0, max) + "\n…[truncated " + (text.length - max) + " chars]" : text;
@@ -283,6 +312,7 @@
       return;
     }
     port.onMessage.addListener(onPortMessage);
+    note("port-connected");
     port.onDisconnect.addListener(() => {
       port = null;
       for (const [, entry] of pending) {
@@ -474,6 +504,23 @@
       }
     }
   }
+
+  function cycleAccessMode() {
+    const order = ["ask", "read", "full"];
+    const next = order[(order.indexOf(accessMode) + 1) % order.length];
+    setAccessMode(next);
+    if (next === "ask" && hud) hud.toast("Access: ask before every command.", "info");
+  }
+
+  // One keystroke to cycle access: Alt+Shift+A (ignored while typing).
+  window.addEventListener("keydown", (event) => {
+    if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey) return;
+    if (String(event.key).toLowerCase() !== "a") return;
+    const target = event.target;
+    if (target && (target.isContentEditable || /^(?:INPUT|TEXTAREA|SELECT)$/.test(target.tagName || ""))) return;
+    event.preventDefault();
+    cycleAccessMode();
+  }, true);
 
   function onRunUpdated(run) {
     if (!run || !run.requestId) return;
@@ -1167,6 +1214,14 @@
     }
   }
 
+  const executedSkips = new Set();
+  function noteExecutedSkip(key) {
+    if (executedSkips.has(key)) return;
+    executedSkips.add(key);
+    if (executedSkips.size > 200) executedSkips.delete(executedSkips.values().next().value);
+    note("skip-executed", { key });
+  }
+
   function scan(options) {
     const baseline = Boolean(options && options.baseline);
     if (!executedReady) return;
@@ -1190,6 +1245,7 @@
       activeKeys.add(key);
       if (executedBlocks.has(executedKey(block.text))) {
         seenBlocks.add(key);
+        noteExecutedSkip(executedKey(block.text));
         continue;
       }
       if (seenBlocks.has(key) || invalidBlocks.has(key)) continue;
@@ -1239,14 +1295,27 @@
   function maybeProcessCandidates() {
     const now = Date.now();
     const streaming = safeIsStreaming();
+    // A candidate that is too fresh is not lost: schedule one follow-up scan.
+    // Without this, a reply that finishes rendering before STABLE_MS would sit
+    // in `candidates` forever because no further DOM mutation triggers a scan.
+    let retryIn = null;
+    const retryAfter = (ms) => {
+      retryIn = retryIn == null ? ms : Math.min(retryIn, ms);
+    };
     for (const [key, candidate] of [...candidates]) {
       if (!candidate.blockEl.isConnected) {
         candidates.delete(key);
         continue;
       }
       const age = now - candidate.since;
-      if (age < STABLE_MS) continue;
-      if (streaming && age < STREAMING_GRACE_MS) continue;
+      if (age < STABLE_MS) {
+        retryAfter(STABLE_MS - age + 40);
+        continue;
+      }
+      if (streaming && age < STREAMING_GRACE_MS) {
+        retryAfter(STREAMING_GRACE_MS - age + 40);
+        continue;
+      }
       let parsed;
       try {
         parsed = parseCommands(candidate.text);
@@ -1258,9 +1327,13 @@
         // candidate and retry once the stream settles instead of blacklisting a
         // block that will become valid a moment later.
         debugScan({ parseError: parsed.error, text: String(candidate.text || "").slice(0, 120) });
-        if (streaming) continue;
+        if (streaming) {
+          retryAfter(600);
+          continue;
+        }
         invalidBlocks.add(key);
         candidates.delete(key);
+        note("parse-error", { error: parsed.error, text: String(candidate.text || "").slice(0, 300) });
         // Keep a durable diagnostic: the toast disappears after 3.6 s, while the
         // block stays blacklisted until the conversation or mode changes.
         debugScan({ invalid: String(parsed.error || ""), invalidKey: key, text: String(candidate.text || "").slice(0, 120) });
@@ -1275,6 +1348,7 @@
       candidates.delete(key);
       enqueueCommands(candidate, parsed.commands);
     }
+    if (retryIn != null) scheduleScan(Math.min(3000, Math.max(60, retryIn)));
   }
 
   function safeIsStreaming() {
@@ -1289,7 +1363,18 @@
   /* Command queue (sequential, max 5 per assistant message)             */
   /* ------------------------------------------------------------------ */
 
+  // One content hash can appear twice in the DOM (for example a reply and a
+  // collapsed copy of it). The in-flight set stops the same block from being
+  // queued twice before the first send is accepted.
+  const inflightBlocks = new Set();
+
   function enqueueCommands(candidate, commands) {
+    const blockKey = executedKey(candidate.text);
+    if (executedBlocks.has(blockKey) || inflightBlocks.has(blockKey)) {
+      note("skip-queued", { key: blockKey });
+      return;
+    }
+    note("enqueue", { messageKey: adapter.messageKey(candidate.messageEl), count: commands.length });
     const messageKey = adapter.messageKey(candidate.messageEl);
     let ctx = contexts.get(messageKey);
     if (ctx && (ctx.halted || ctx.completed)) {
@@ -1328,10 +1413,13 @@
       return;
     }
     for (const command of commands.slice(0, room)) {
-      ctx.queue.push({ ...command, status: "queued", requestId: null, result: null });
+      ctx.queue.push({ ...command, blockText: candidate.text, status: "queued", requestId: null, result: null });
       ctx.enqueued += 1;
     }
-    rememberExecuted(candidate.text);
+    inflightBlocks.add(blockKey);
+    // Do not remember the block as executed yet: a send can fail (service
+    // restarting, approval timeout) and the user needs it retryable. It is
+    // recorded once the service accepts the request, or once it is denied.
     if (commands.length > room && hud) {
       hud.toast("Only the first 5 commands in this message were queued.", "warn");
     }
@@ -1376,11 +1464,14 @@
           item.status = "error";
           ctx.halted = true;
           ctx.haltReason = "send-failed";
+          inflightBlocks.delete(executedKey(item.blockText));
           if (hud) hud.toast(response.error || "Could not start the terminal.", "error");
           break;
         }
 
         const info = response.data;
+        rememberExecuted(item.blockText);
+        inflightBlocks.delete(executedKey(item.blockText));
         item.requestId = info.requestId;
         item.status = info.status || "submitting";
         const record = {
@@ -1421,6 +1512,7 @@
       }
 
       item.status = "sending";
+      note("send", { command: item.command, runtime: item.runtime, access: accessMode, tool: item.tool });
       const response = await request(
         "exec.request",
         {
@@ -1443,11 +1535,15 @@
         item.status = "error";
         ctx.halted = true;
         ctx.haltReason = "send-failed";
+        inflightBlocks.delete(executedKey(item.blockText));
+        note("send-failed", { error: response.error || "no run in response" });
         if (hud) hud.toast(response.error || "Could not send the command.", "error");
         break;
       }
 
       const run = response.data.run;
+      rememberExecuted(item.blockText);
+      inflightBlocks.delete(executedKey(item.blockText));
       item.requestId = run.requestId;
       item.status = run.status || "submitting";
       const record = {
@@ -1483,8 +1579,18 @@
       ctx.completed = true;
       if (!ctx.halted) {
         void finishContext(ctx);
-      } else if (ctx.haltReason === "denied" && ctx.results.length && hud) {
-        hud.toast("Approval denied — remaining commands in this message were not sent.", "info");
+      } else if (ctx.haltReason === "denied" && ctx.results.length) {
+        if (hud) hud.toast("Approval denied — remaining commands in this message were not sent.", "info");
+        // Tell the AI what happened so it stops retrying a denied command.
+        if (settings.autoSendResults) {
+          void (async () => {
+            await waitForIdle(IDLE_TIMEOUT_MS);
+            const ok = await deliverResults(ctx, "auto");
+            if (!ok) revealSendOnLastCard(ctx);
+          })();
+        } else {
+          revealSendOnLastCard(ctx);
+        }
       }
     }
   }
@@ -1701,40 +1807,65 @@
   }
 
   function sendableResults(ctx) {
-    return ctx.results.filter((result) => result && !["denied", "cancelled"].includes(result.status));
+    return ctx.results.filter((result) => result && result.status !== "cancelled");
+  }
+
+  function clipMiddle(value, max) {
+    const text = String(value == null ? "" : value);
+    if (text.length <= max) return { text, truncated: false, omitted: 0 };
+    const head = Math.ceil(max / 2);
+    const tail = max - head;
+    const omitted = text.length - max;
+    return {
+      text: `${text.slice(0, head)}\n…[${omitted} chars omitted]…\n${text.slice(text.length - tail)}`,
+      truncated: true,
+      omitted,
+    };
   }
 
   function formatFollowUp(results) {
     const parts = results.map((result, index) => {
-      const lines = [];
-      lines.push(
-        `[ARBITER RESULT ${index + 1}/${results.length}] ` +
-          `status=${statusText(result)} · runtime=${result.runtime || "powershell"}` +
-          (result.sessionId ? ` · session=${result.sessionId}` : "") +
-          (result.code != null ? ` · exit=${result.code}` : "") +
-          (result.durationMs != null ? ` · duration=${Math.round(result.durationMs)}ms` : ""),
-      );
-      lines.push("command:");
-      lines.push(clip(result.command || "", 1600));
+      const runtime = result.tool || result.runtime || "shell";
+      const header = [
+        `[ARBITER RESULT ${index + 1}/${results.length}]`,
+        `status=${statusText(result)}`,
+        `runtime=${runtime}`,
+      ];
+      if (result.requestId) header.push(`id=${clip(result.requestId, 60)}`);
+      if (result.code != null) header.push(`exit=${result.code}`);
+      if (result.durationMs != null) header.push(`duration=${Math.round(result.durationMs)}ms`);
+      if (result.timedOut) header.push("timed_out=yes");
+      if (result.truncated) header.push("output_truncated=yes");
+      if (result.sessionId) header.push(`session=${result.sessionId}`);
+
+      const lines = [header.join(" ")];
+      if (result.cwd) lines.push(`cwd: ${clip(result.cwd, 500)}`);
+      lines.push(`command: ${clip(result.command || "(none)", 1600)}`);
       if (result.stdout) {
-        lines.push("stdout:");
-        lines.push(clip(result.stdout, 6000));
+        const out = clipMiddle(result.stdout, 6000);
+        lines.push(`stdout: ${result.stdout.length} chars${out.truncated ? ", middle omitted" : ""}`);
+        lines.push(out.text);
       }
       if (result.stderr) {
-        lines.push("stderr:");
-        lines.push(clip(result.stderr, 2200));
+        const err = clipMiddle(result.stderr, 2200);
+        lines.push(`stderr: ${result.stderr.length} chars${err.truncated ? ", middle omitted" : ""}`);
+        lines.push(err.text);
       }
       if (!result.stdout && !result.stderr) {
-        lines.push(result.error ? "error: " + clip(result.error, 800) : "(no output)");
+        lines.push(result.error ? `error: ${clip(result.error, 800)}` : "(no output)");
       }
       return lines.join("\n");
     });
+    const denied = results.some((result) => result.status === "denied");
+    const guidance = denied
+      ? "One or more commands were denied by the user or by the current access mode. Do not retry them. If you still need the information, explain why or propose a narrower, safer command, then wait for the user."
+      : "Continue the task using this real output. If a result was truncated or is too large to read, ask for a smaller slice (for example `| Select-Object -First 50`, `| head`, or a tighter filter) instead of repeating the command.";
     return [
       "[ARBITER AUTO-RESULT] Real output from the user's machine. Do not fabricate results.",
       "",
       parts.join("\n\n"),
       "",
-      "Continue the task using this real output. Do not repeat this message.",
+      `${guidance} Do not repeat this message.`,
     ].join("\n");
   }
 

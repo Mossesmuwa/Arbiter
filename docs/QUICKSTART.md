@@ -43,6 +43,8 @@ Invoke-RestMethod http://127.0.0.1:17373/health
 
 You want `name: arbiter`, `version: 0.1.0`, and `emergency.engaged: false`.
 
+Fresh installs intentionally start with **no allowed folders**. In **Settings → Allowed roots**, add only the project folder you want Arbiter to work inside. Until you choose one, file tools and command working directories stay unavailable. Existing saved roots are preserved on upgrade.
+
 ## 2. Install the Firefox extension
 
 1. Open `about:addons`.
@@ -51,6 +53,8 @@ You want `name: arbiter`, `version: 0.1.0`, and `emergency.engaged: false`.
 4. Select `dist\arbiter-extension.xpi`.
 
 Firefox will not install an unsigned XPI silently. The manual step is expected. For managed deployments, sign the XPI or use an enterprise policy; 0.1 does not sign it for you.
+
+After installing, pin the Arbiter toolbar icon. Its popup has an **Arbiter** switch that is off by default; switch it on only when you want the HUD on chat pages. Open or reload a chat after changing the switch. Turn it off again when you are done.
 
 ## 3. Pair the extension
 
@@ -68,7 +72,7 @@ The extension popup should show a connected state. The control panel should list
 
 ## 4. Run your first approved command
 
-1. Open Abliterator.ai (or another supported chat).
+1. With the toolbar switch on, open or reload Abliterator.ai (or another supported chat).
 2. Click the Arbiter HUD.
 3. Enable **Agent mode** for this conversation.
 4. If the prompt is not already installed, click **Teach** and send the inserted message.
@@ -87,13 +91,13 @@ The extension popup should show a connected state. The control panel should list
 
 ### Modes
 
-With Agent mode on, the HUD's **Access** selector controls how much the AI can do without a click:
+With Agent mode on, the HUD's **Access** switch controls how much the AI can do without a click. It is a one-click segmented control (**Ask · Read · Full**), and the collapsed HUD shows the current mode as a small badge:
 
-- **Ask each** (default) — every command needs an approval card.
-- **Read-only** — only commands the risk engine marks low-risk and read-only run; anything that can change your PC is denied with a clear message and no card.
-- **Full access** — commands run without a card. Critical-risk commands are still blocked, emergency stop still works, and every run is audited.
+- **Ask** (default) — every command needs an approval card.
+- **Read** — only commands the risk engine marks low-risk and read-only run; anything that can change your PC is denied with a clear message and no card.
+- **Full** — commands run without a card. Critical-risk commands are still blocked, emergency stop still works, and every run is audited.
 
-The mode is per tab and resets to Ask each when you reload.
+The choice is saved per site, survives reloads, and can also be cycled from the keyboard with **Alt+Shift+A** (ignored while you are typing).
 
 Tagged blocks can also use two tools without a shell:
 

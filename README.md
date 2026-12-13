@@ -152,6 +152,8 @@ Open <http://127.0.0.1:17373/>. You should see the Overview page and a green con
 Invoke-RestMethod http://127.0.0.1:17373/health
 ```
 
+Fresh installs start with **no allowed folders**. In **Settings → Allowed roots**, add only the project folder Arbiter should work inside before running commands or using file tools. Existing saved roots are preserved on upgrade.
+
 ### 3. Install the Firefox extension (1 min)
 
 1. Open Firefox and go to `about:addons`.
@@ -172,12 +174,16 @@ node src/index.js --print-token
 
 ### 5. Enable Agent mode and ask (1 min)
 
-1. Open your AI chat (for example Abliterator.ai).
-2. Click the Arbiter HUD and enable **Agent mode** for this conversation.
-3. Send a request: *“Use Arbiter to list the files in `C:\Users\me\projects\arbiter` and show the Git status.”*
-4. The AI replies with an `arbiter` block. Review the approval card.
-5. Click **Approve**. Watch stdout/stderr stream into the card.
-6. The real output is sent back to the chat, and the AI continues.
+1. Open the Arbiter toolbar popup and turn on the **Arbiter** switch. It is off by default, so the HUD won’t appear on pages unless you enable it.
+2. Open or reload your AI chat (for example Abliterator.ai).
+3. Click the Arbiter HUD and enable **Agent mode** for this conversation.
+4. Pick an **Access** mode in the HUD: **Ask** (approve every command), **Read** (read-only commands only), or **Full** (no cards, critical commands still blocked). One click, or **Alt+Shift+A** to cycle.
+5. Send a request for work inside the project folder you allowed: *“Use Arbiter to list the files in `C:\Users\me\projects\arbiter` and show the Git status.”*
+6. The AI replies with an `arbiter` block. In Ask mode, review the approval card.
+7. Click **Approve**. Watch stdout/stderr stream into the card.
+
+Turn the toolbar switch off when you’re done. Activation changes apply to pages opened or reloaded after switching.
+8. The real output is sent back to the chat with status, exit code, duration, byte counts, and truncation markers, and the AI continues. Denials are reported back too, so the AI stops instead of retrying.
 
 That's the loop: **propose → approve → execute → observe**.
 

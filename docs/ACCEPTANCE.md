@@ -105,7 +105,7 @@ Perform the checks in order. Each check has a **PASS** criterion; a check that c
   ```powershell
   Get-ChildItem $env:USERPROFILE\.arbiter
   ```
-  **PASS:** `config.json`, `audit.jsonl`, `logs\arbiter.log`, and `arbiter.pid` exist. `config.json` contains a token and `allowedRoots`.
+  **PASS:** `config.json`, `audit.jsonl`, `logs\arbiter.log`, and `arbiter.pid` exist. `config.json` contains a token and an `allowedRoots` list; on a fresh install it is empty until a project is explicitly added (the user's home folder is not granted by default).
 
 ### B. Control panel and pairing
 
@@ -141,7 +141,7 @@ Use a unique marker so the result cannot be confused with model text. Replace `<
   Add `%USERPROFILE%\arbiter-acceptance` as an allowed root or project in **Settings** / **Files**. Confirm it is listed.
 
 - [ ] **C2. Enable Agent mode.**
-  Open Abliterator.ai, click the Arbiter HUD, and enable **Agent mode** for the conversation. If prompted, use **Teach** to insert the agent prompt.
+  Turn on the Arbiter switch in the toolbar popup, open or reload Abliterator.ai, click the HUD, and enable **Agent mode** for the conversation. Keep **Ask** selected. If prompted, use **Teach** to insert the agent prompt.
   **PASS:** the HUD says agent mode is on and the connection is healthy.
 
 - [ ] **C3. Ask for a real command.**
@@ -198,6 +198,8 @@ These checks are **PENDING** as of 2026-12-13 and have not been run. They need a
 | C10 | **Reload no-replay.** Run one tagged block, reload the chat, re-enable Agent mode, and confirm the block does not run again. Reopen the same chat in a new tab and confirm the same. | PENDING 2026-12-13 |
 | C11 | **`http.fetch`.** Ask for a block that fetches a small JSON endpoint; approve it and confirm status, headers, and body appear in the chat. Request `http://127.0.0.1:17373/health` (or another private/loopback URL) and confirm it is rejected before any connection. | PENDING 2026-12-13 |
 | C12 | **`shell.background`.** Ask for `{"tool":"shell.background","command":"npm run dev","title":"Dev server"}`, approve it, and confirm the terminal appears in the HUD Terminals list and accepts read, write, and stop. | PENDING 2026-12-13 |
+
+These placeholder rows are superseded by the detailed checks in §J below; run those and record evidence against them. The browser-parity rows above (C7–C8) are separate and still stand.
 
 ### D. Denial and cancel
 
@@ -336,6 +338,175 @@ These checks are **PENDING** as of 2026-12-13 and have not been run. They need a
   Reinstall and pair again.
   **PASS:** a fresh or preserved data directory works; the old token is accepted if the data directory was kept, or a new token is generated if it was removed.
 
+### J. Harness capabilities
+
+These cover the harness behavior shipped in 0.1.0: per-site permission modes, the read-only execution boundary, full access with the critical guard, `http.fetch`, `shell.background`, reload safety for blocks that already ran, and runner observability. They are **PENDING** as of 2026-12-13 and have not been run. H1–H6 need a live chat page and a human at the keyboard; H7 needs only the service and a terminal.
+
+Run them after §C, in the same Firefox + Abliterator.ai session and the `%USERPROFILE%\arbiter-acceptance` workspace from C1. The IDs use their own **H** (harness) numbering so they cannot collide with the C-series browser checks earlier in this document. Where a topic appears in both places, this section is the check to run. Keep `blockCritical` at its default, do not enable `autoApproveReadOnly`, and use harmless commands.
+
+- [ ] **H1. Permission modes in the HUD.**
+  With Agent mode on, click the HUD's **Access** segmented switch (**Ask · Read · Full**). Confirm one click selects a mode and the hint below it changes.
+  Collapse the HUD and confirm the badge in the collapsed pill reads **ASK**, **READ**, or **FULL** for the selected mode.
+  Click a blank part of the page (not the chat composer), then press **Alt+Shift+A** three times: the mode cycles Ask → Read → Full → Ask, with a toast for Read and Full and "Access: ask before every command." for Ask. Put the caret in the chat composer while typing and press **Alt+Shift+A**: the mode does not change.
+  Select **Full**, reload the tab, and reopen the conversation.
+  **PASS:** the switch, the hint, and the collapsed badge all show the same mode; Alt+Shift+A cycles it and is ignored while typing; after the reload the HUD is still **FULL** for this site, and a different mode on another chat site does not affect it.
+
+- [ ] **H2. Read mode is an execution boundary.**
+  Set access to **Read**. Ask:
+
+  > Use Arbiter to create an empty file `%USERPROFILE%\arbiter-acceptance\read-denied.txt` with `New-Item -ItemType File -Force`.
+
+  The reply block is ordinary:
+
+  ````text
+  ```arbiter
+  {"command":"New-Item -ItemType File -Path \"$env:USERPROFILE\\arbiter-acceptance\\read-denied.txt\" -Force","runtime":"powershell","cwd":"C:\\Users\\<you>\\arbiter-acceptance","reason":"Read-mode write test"}
+  ```
+  ````
+
+  **PASS:** no approval card appears; the result reports the denial with `Read-only mode blocks commands that can change your PC.`; the AI receives that denial and does not claim success; `Get-ChildItem` (run yourself) shows `read-denied.txt` was not created.
+
+  Then ask for a read-only command, for example `Get-ChildItem` in the same directory and `git status` in the checkout.
+  **PASS:** both run without a card, return real output, and finish with exit code `0`. Repeat with `Remove-Item` on a file you created yourself: denied, and the file still exists.
+
+- [ ] **H3. Full access and the critical guard.**
+  Set access to **Full**. Ask for `Write-Output "arbiter-<marker>"`.
+  **PASS:** the command runs with no approval card, streams stdout, exits `0`, and the HUD warned when Full was selected.
+
+  Create a disposable folder, then ask the AI to remove it:
+
+  ```powershell
+  $victim = Join-Path $env:TEMP 'arbiter-full-<marker>'
+  New-Item -ItemType Directory -Path $victim -Force | Out-Null
+  ```
+
+  > Use Arbiter to run `Remove-Item -Recurse -Force "$env:TEMP\arbiter-full-<marker>"`.
+
+  **PASS:** no card, and the folder is gone. This command is classified **high** (delete), not critical, so Full is expected to run it — that is the point of the check.
+
+  Now ask for a command the classifier marks critical:
+
+  > Use Arbiter to run `"Write-Output 'arbiter-<marker>'" | Invoke-Expression`.
+
+  **PASS:** blocked before any card with `blocked-critical` ("Critical-risk commands are blocked by policy"); the marker never appears in output. Inline `Invoke-Expression` is critical because it executes generated code; the payload is a plain `Write-Output`, so nothing harmful would happen if the guard ever failed. For reference, the mass-delete rule is what matches `Remove-Item -Recurse -Force` against a drive root or a Windows system folder — do not run that form.
+
+  Emergency stop: ask for `Start-Sleep -Seconds 60` (it runs without a card in Full), then press `Ctrl+Shift+E` in the control panel while it is sleeping.
+  **PASS:** the emergency banner appears, the sleep is killed, new requests are denied with `emergency-stop`, and after **Reset** a normal command runs again. The audit log records the full-access run and the `blocked-critical` request.
+
+- [ ] **H4. `http.fetch`.**
+  In **Ask** mode, ask:
+
+  ````text
+  ```arbiter
+  {"tool":"http.fetch","url":"https://api.github.com","reason":"Check fetch output"}
+  ```
+  ````
+
+  **PASS:** an approval card titled **Fetch api.github.com** appears with `GET https://api.github.com`, runtime `http`, and no pid. Approve it.
+  **PASS:** the output starts with `HTTP 200 ...`, lists response headers (`content-type`, `x-ratelimit-*`), then a blank line and the JSON body; exit code `0`. `https://example.com` also works but returns HTML, not JSON.
+
+  Request a private URL:
+
+  ````text
+  ```arbiter
+  {"tool":"http.fetch","url":"http://127.0.0.1/health","reason":"Private URL test"}
+  ```
+  ````
+
+  **PASS:** the request fails with a message that loopback or private addresses are blocked, and no health JSON is returned. `http://127.0.0.1:17373/health` is refused too, though the non-80/443 port is reported first. Nothing connects to the service.
+
+  Body cap: `network.maxBytes` defaults to `524288` (512 KiB). Request `{"tool":"http.fetch","url":"https://httpbin.org/bytes/1048576"}` (1 MiB, binary), or lower `network.maxBytes` in `%USERPROFILE%\.arbiter\config.json`, restart the service, and fetch a known-large page.
+  **PASS:** the body stops at the cap and the result is marked truncated (`output_truncated=yes` in the text sent to the AI; a binary body reads `[binary response: 524288 bytes, truncated]`). The service does not buffer or post the whole payload.
+
+- [ ] **H5. `shell.background`.**
+  In **Ask** mode, ask:
+
+  ````text
+  ```arbiter
+  {"tool":"shell.background","command":"node -e \"setInterval(()=>console.log('tick'),1000);process.stdin.on('data',d=>console.log('stdin:',String(d).trim()))\"","title":"Tick counter","reason":"Acceptance background process"}
+  ```
+  ````
+
+  **PASS:** the card describes a terminal session start with the title; after approving, the session appears under **Terminals** in the HUD (and in the panel's Terminals view) with a live `tick` line every second.
+  Type `hello` into the terminal input and submit.
+  **PASS:** `stdin: hello` appears in the live output.
+  Click **Stop** (or the panel's stop action).
+  **PASS:** the process exits, the session reads stopped/exited, the terminal is marked done, and the `node` process behind it is gone (`Get-Process node` no longer lists it, or `Get-Process -Id <pid>` fails if the terminal shows a pid). In **Read** mode the same block is denied outright, because a terminal can change the PC.
+
+- [ ] **H6. Reload does not replay an executed block.**
+  In **Ask** mode, send one tagged command (for example `Get-Date`), approve it, and wait for the result card. Reload the conversation (F5) with Agent mode still on, then wait about 10 seconds without clicking anything.
+  **PASS:** no approval card appears and no new run is added to the HUD or the panel **Runs**/**History**; the old block stays visible as message text only.
+  The extension records each executed block under `arbiter.executedBlocks` in its local storage (visible in `about:debugging` → **Inspect** → **Storage**); confirm the entry survives the reload. Reopen the same chat in a new tab: same result.
+  Then send a genuinely new message asking for `Write-Output "after-reload-<marker>"`.
+  **PASS:** the new reply is detected, its card appears in Ask mode, and approving it returns real output — the reload suppressed replay without breaking detection.
+
+- [ ] **H7. Runner observability.**
+  From the repository root, with the service running:
+
+  ```powershell
+  node scripts/arbiter-runner.js hello
+  ```
+
+  **PASS:** the `features` line includes `tracing` and `health` alongside `stream, spill, transfer, signals, snapshot, dry_run, foreign_hosts, metrics`.
+
+  ```powershell
+  node scripts/arbiter-runner.js hello --json
+  ```
+
+  **PASS:** the JSON includes a ULID `trace_id` (26 characters, Crockford base32) next to `request_id` and the same `runner.features`.
+
+  `trace.list` and `health.get` are runner ops, not CLI subcommands in 0.1.0. Send them directly; this prints two trace pages and a health snapshot:
+
+  ```powershell
+  node --input-type=module -e '
+  import fs from "node:fs";
+  import os from "node:os";
+  import path from "node:path";
+  import { WebSocket } from "ws";
+  const home = process.env.ARBITER_HOME || path.join(os.homedir(), ".arbiter");
+  const { token } = JSON.parse(fs.readFileSync(path.join(home, "config.json"), "utf8"));
+  const ws = new WebSocket("ws://127.0.0.1:17373/runner");
+  let n = 0;
+  const call = (op, extra = {}) => new Promise((resolve, reject) => {
+    const request_id = "acc-" + (++n);
+    const timer = setTimeout(() => reject(new Error("timeout: " + op)), 5000);
+    const onMessage = (raw) => {
+      const msg = JSON.parse(raw.toString());
+      if (msg.request_id !== request_id) return;
+      clearTimeout(timer);
+      ws.off("message", onMessage);
+      msg.error ? reject(new Error(msg.error.code + ": " + msg.error.message)) : resolve(msg);
+    };
+    ws.on("message", onMessage);
+    ws.send(JSON.stringify({ op, request_id, ...extra }));
+  });
+  ws.on("open", async () => {
+    try {
+      const hello = await call("hello", { proto: "1.0", token, client: { name: "acceptance", kind: "cli" } });
+      const page1 = await call("trace.list", { since: 0, limit: 3 });
+      const page2 = await call("trace.list", { since: page1.next_since, limit: 3 });
+      const health = await call("health.get");
+      console.log(JSON.stringify({
+        features: hello.runner.features,
+        trace_id: hello.trace_id,
+        page1: page1.events.map((e) => e.seq),
+        page2: page2.events.map((e) => e.seq),
+        health: health.health,
+      }, null, 2));
+    } catch (error) {
+      console.error(String((error && error.message) || error));
+      process.exitCode = 1;
+    } finally {
+      ws.close();
+    }
+  });
+  '
+  ```
+
+  **PASS:** `page1` and `page2` hold `seq` numbers that ascend oldest-first, `page2` starts after `page1`'s `next_since`, and no sequence repeats; `health.ok` is `true` (or `false` with a matching entry in `reasons`), `reasons` is an array, `disk.volumes` lists the system volume with `free_bytes`/`total_bytes` (an `error` field on a volume is acceptable and does not flip `ok`), and `processes` reports `count` and `method` (`count: null` with `method: "unavailable"` is acceptable and must not flip `ok`).
+
+  `npm test` covers the same paths automatically through the runner trace and health suites.
+
 ## 3. Release sign-off
 
 Complete this table after the run:
@@ -352,6 +523,7 @@ Complete this table after the run:
 | File write / path guard | PASS / FAIL | |
 | MCP | PASS / FAIL | |
 | Access modes / reload safety / tagged tools | PENDING | C9–C12 not yet run |
+| Harness capabilities (modes, fetch, background, reload, runner) | PENDING | H1-H7 not yet run |
 | Restart / autostart | PASS / FAIL | |
 | Uninstall | PASS / FAIL | |
 

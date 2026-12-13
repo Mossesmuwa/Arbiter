@@ -2,8 +2,8 @@
 
 Scope: all first-party source of the Windows-first local execution bridge:
 service (`src/`), Firefox extension (`extension/`), MCP bridge (`src/mcp/`), and
-the supporting utility modules. Read-only review: no source file was modified.
-The only file created is this one.
+the supporting utility modules. The initial review was read-only; subsequent
+fixes are documented below as follow-up entries.
 
 ## Scope, method, environment, date
 
@@ -31,12 +31,22 @@ now `fixed`; #8 and #12 are `partially fixed`. The detailed sections keep the
 original evidence and add a "Fixed (verified)" or "Partially fixed (verified)"
 line.
 
+A follow-up on 2026-12-13 extended #8 coverage for short encoded-command
+attempts, nested shell wrappers, and deletion targets under Windows system
+directories. The classifier remains heuristic and does not claim to parse
+every shell alias or obfuscation.
+
+The same pass added #19: fresh configs no longer grant file access to the
+entire home directory. Explicit existing roots remain unchanged.
+
 - **#1 Pairing token logging** — the token is no longer logged; the line now points at the control panel and config.json (src/index.js:217).
 - **#2 `/api/bootstrap`** — cross-site `Sec-Fetch-Site` is rejected and responses set `Cache-Control: no-store` plus `X-Content-Type-Options: nosniff` (src/server/http.js:172-184).
 - **#3 Session approvals** — allow keys combine source scope (site + conversation/url) with the action hash, the hash includes `cwd`, entries expire after 12 h (`SESSION_ALLOW_MS`), and both `requestApproval()` and `execute` call `sessionAllowed()` (src/engine/engine.js:38-57, 162-175, 185, 324).
 - **#4 Extension ports** — ports from a foreign sender are dropped, `arbiter-hud` requires a tab, and actions from unregistered HUD ports are refused (extension/background.js:1728-1735, 579-582).
 - **#5 `system.open`** — spawns `explorer.exe` with the target as a single argv entry, so no shell re-parses it (src/engine/system.js:359).
 - **#7 Audit/log modes** — both files are appended with `mode: 0o600` (src/engine/audit.js:38; src/logger.js:52).
+- **#8 Risk classification** — short encoded-command attempts are critical; `cmd /c` and POSIX `shell -c` wrappers are high; common `cmd` deletes aimed at Windows system paths are critical (src/engine/risk.js; tests/unit.test.js).
+- **#19 Default file scope** — fresh configs have no allowed roots until a project is selected; rootless file and command access fails closed (src/config.js; public/assets/views.js; tests/unit.test.js).
 - **#13 `SystemService.ps()`** — the child env deletes `ARBITER_TOKEN` and `ARBITER_HOME` (src/engine/system.js:37-39, 43).
 - **Extra hardening (no numbered finding)** — fs/system WS replies put the result spread first so `type`/`opId` cannot be overwritten, and `fs.stat` returns `kind` (src/server/ws.js:407-481, 532-570; src/engine/files.js:265).
 
@@ -55,7 +65,7 @@ matches `src/mcp/mcp-server.js`, and `fs.stat.result` documents `kind`
 | 5 | high | Command execution | `system.open` builds `cmd.exe /d /s /c start "" <target>`; cmd re-parses the target, so `&&`, `|`, `>` in the target executes extra commands | src/engine/system.js:354 | fixed |
 | 6 | medium | Secrets/logging | `redactEntry` exempts `path`, `url`, `site`, `targetPath`, `cwd`, `id`, `requestId`, `approvalId` from redaction, so credentials embedded in URLs are persisted unredacted | src/util/redact.js:33 | fixed |
 | 7 | medium | Secrets/logging | `audit.jsonl` and the service log are created without a restrictive mode (audit.js:38, logger.js:52) while config is 0600 | src/engine/audit.js:38; src/logger.js:52; src/config.js:285 | fixed |
-| 8 | medium | Risk engine | Risk-engine gaps: short encoded commands (`powershell -EncodedCommand AQ`), `cmd /c`/`cmd /c powershell ...` obfuscation, nested shells, `node -e`/`python -c` under the powershell runtime are not flagged critical | src/engine/risk.js:32; 14-42; 111-127; 180-189 | partially fixed |
+| 8 | medium | Risk engine | Shell risk remains heuristic; unrecognized aliases or obfuscation can understate risk | src/engine/risk.js | partially fixed |
 | 9 | medium | Filesystem | TOCTOU between path/symlink validation and the actual write; `copy` does not reject a symlinked source | src/engine/files.js:554-575; 655-682 | fixed |
 | 10 | medium | MCP | Duplicate `sessionStart` method (the later, shorter approval wait wins) | src/mcp/mcp-server.js:300, 320 | fixed |
 | 11 | medium | MCP | Duplicate MCP request ids overwrite `pending`, so the first request hangs the full timeout | src/mcp/mcp-server.js:120-122; 250-276 | fixed |
@@ -66,6 +76,7 @@ matches `src/mcp/mcp-server.js`, and `fs.stat.result` documents `kind`
 | 16 | low | Risk engine | `node -e` / `python -c` under the powershell runtime are not flagged as code execution | src/engine/risk.js:180-189 | fixed |
 | 17 | low | Risk engine | `cd` is whitelisted as read-only although it changes the shell's working directory in persistent terminals | src/engine/risk.js:114 | confirmed (probe) |
 | 18 | low | System service | Screenshot approval payload declares `readOnly: true` although it captures the whole screen | src/engine/system.js:214-220 | fixed |
+| 19 | high | Workspace privacy | Fresh configs granted the file tools access to the whole home folder without an explicit choice | src/config.js; src/engine/files.js; src/engine/engine.js | fixed for new configs |
 
 ## Detailed findings
 
@@ -269,7 +280,7 @@ invocation, or `node -e`/`python -c` under the powershell runtime
 `node`/`python`). Read-only whitelists are regex-based (`src/engine/risk.js:111-127`,
 `145-155`).
 
-Reproductions (runtime `powershell`):
+Initial reproductions (runtime `powershell`):
 
 | Command | Result |
 | --- | --- |
@@ -292,14 +303,15 @@ Fix: add rules for short encoded commands, `cmd /c` passthrough, nested
 shell invocations, and code-execution flags for node/python; remove `cd`
 from the read-only whitelist or treat it as a write.
 
-Partially fixed (verified): short encoded flags (`-e`, `-ec`, `-enc`, …) are
-now `critical`, and inline code (`node -e`, `python -c`, `powershell -Command`,
-`[Type]::` calls) is at least `medium` with `readOnly: false`. `clear-*`,
-`find -exec`, and `git branch/remote` writes were removed from the read-only
-whitelist. `cd` remains read-only on purpose: it only changes the working
-directory of the short-lived process that runs the command, and persistent
-terminal input is not auto-approved. `cmd /c` passthrough and nested shells are
-still not separately scored.
+Partially fixed (verified): encoded-command prefixes are critical even with a
+short or missing payload. Common `cmd /c` and POSIX `shell -c` wrappers are
+high risk and never read-only; `cmd` delete utilities aimed at Windows system
+directories are critical. Existing inline-code patterns remain at least
+medium/high and never read-only. Focused tests cover these cases and preserve
+ordinary PowerShell parameter handling. The scanner is still heuristic:
+arbitrary aliases, nested scripts, and novel obfuscation are not a complete
+shell parse. `cd` remains read-only for a short-lived command; interactive
+terminal sessions are not eligible for read-only auto-approval.
 
 ### 9. TOCTOU between validation and mutation in the filesystem service (Medium)
 
@@ -491,6 +503,22 @@ Fixed (verified): the screenshot action now declares `readOnly: false` with
 `privacy`/`screenshot` tags, so the UI no longer presents a screen capture as
 read-only.
 
+### 19. Fresh configs grant access to the whole home folder (High)
+
+Evidence: the initial configuration and root normalizer fell back to
+`os.homedir()` when `allowedRoots` was missing or empty. File reads inside that
+root do not require approval, and command working directories accept it.
+
+Impact: an AI tool call could read any file under the user's profile without
+the user first selecting that workspace.
+
+Fixed (verified): fresh and missing-root configs now persist an empty root
+list. File access and command working-directory resolution reject requests
+until the user adds a project/root. Removing the last root is supported too.
+Existing non-empty roots are preserved so upgrades do not silently change a
+user's saved access policy. Unit tests cover the default, persistence, and
+rootless denial behavior.
+
 ---
 
 ## What is solid
@@ -581,13 +609,14 @@ Explicitly not executed in this review (environment or design limits):
 - Firefox manual acceptance is still pending (docs/ACCEPTANCE.md; no browser
   was available).
 
-## Top 5 findings
+## Remaining limitations
 
-All five items from the first pass were fixed in the second pass; see "Fixed
-since the first pass". The highest-severity items still open are the medium
-findings in the table: path/url redaction (#6), risk-engine coverage (#8),
-filesystem TOCTOU (#9), the duplicate MCP `sessionStart` (#10), and
-unauthenticated `session.write`/`session.stop` (#12).
+The old "Top 5" list was stale: #6, #9, and #10 are fixed. The remaining
+reviewed limitations are the heuristic risk classifier (#8), shared terminal
+control among authenticated clients (#12), missing-Origin acceptance for
+non-browser local clients (#15, by design), and `cd` classification for
+short-lived commands (#17, by design). The system is loopback-only and assumes
+the local user account is trusted; see [SECURITY.md](SECURITY.md).
 
 ## Notes on scope
 

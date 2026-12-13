@@ -10,6 +10,7 @@
  */
 
 import { runnerError, toErrorPayload } from './errors.js';
+import { availableShells } from './session.js';
 
 const SSH_CONNECT_TIMEOUT_SECONDS = 10;
 const SUPPORTED_KINDS = new Set(['local', 'ssh', 'winrm', 'serial']);
@@ -115,8 +116,7 @@ function commandFor(op) {
 }
 
 function localShells(platform = process.platform) {
-  if (platform === 'win32') return ['powershell', 'cmd'];
-  return ['bash', 'sh'];
+  return availableShells(platform);
 }
 
 export class HostRegistry {

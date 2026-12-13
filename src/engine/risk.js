@@ -22,6 +22,7 @@ const PATTERNS = [
   { level: 'critical', tag: 'system', re: /\bwbadmin\s+delete\b/i, reason: 'Deletes Windows backups' },
   { level: 'critical', tag: 'system', re: /\b(?:shutdown|stop-computer|restart-computer)\b/i, reason: 'Shuts down or restarts the PC' },
   { level: 'critical', tag: 'system', re: /\bremove-item\b[^\n]*(?:c:\\windows|%windir%|system32|program files)/i, reason: 'Deletes Windows system files' },
+  { level: 'critical', tag: 'system', re: /\b(?:del|erase|rd|rmdir)(?:\.exe)?\b[^\n]*(?:c:\\windows(?:\\|$)|%windir%|system32|program files)/i, reason: 'Targets Windows system files or directories for deletion' },
   { level: 'critical', tag: 'system', re: /\breg(?:\.exe)?\s+delete\s+[^\n]*hklm/i, reason: 'Deletes machine-wide registry keys' },
   { level: 'critical', tag: 'security', re: /\b(?:set-mppreference|add-mppreference|remove-mppreference)\b/i, reason: 'Changes Microsoft Defender settings' },
   { level: 'critical', tag: 'security', re: /\bnetsh\s+(?:advfirewall|firewall)\b/i, reason: 'Changes the Windows firewall' },
@@ -29,9 +30,10 @@ const PATTERNS = [
   { level: 'critical', tag: 'download', re: /\b(?:downloadstring|downloadfile|invoke-webrequest|iwr|curl|wget)\b[^\n|]*\|\s*(?:iex|invoke-expression|bash|sh|powershell)/i, reason: 'Downloads and executes remote code' },
   { level: 'critical', tag: 'system', re: /\b(?:takeown|icacls)\b[^\n]*(?:c:\\windows|%windir%|system32)/i, reason: 'Changes ownership or ACLs on system files' },
   { level: 'critical', tag: 'disk', re: /\b(?:chkdsk|defrag)\b[^\n]*\/[fr]/i, reason: 'Modifies a disk' },
-  // PowerShell accepts any unambiguous prefix of -EncodedCommand (-e, -ec, -en, -enco, ...).
-  { level: 'critical', tag: 'security', re: /\b(?:powershell|pwsh)(?:\.exe)?\b[^\n]*?\s-{1,2}(?:e|ec|en|enc|enco|encodedcommand)\b\s+["']?[a-z0-9+/=]{16,}/i, reason: 'Runs a base64-encoded command' },
-  { level: 'critical', tag: 'security', re: /\s-{1,2}(?:en|enc|enco|encodedcommand)\b\s+["']?[a-z0-9+/=]{16,}/i, reason: 'Runs a base64-encoded command' },
+  // PowerShell accepts unambiguous prefixes of -EncodedCommand, even when the
+  // payload is malformed or too short to execute successfully.
+  { level: 'critical', tag: 'security', re: /\b(?:powershell|pwsh)(?:\.exe)?\b[^\n]*?\s-{1,2}(?:e|ec|en|enc|enco|encodedcommand)\b/i, reason: 'Attempts to run a base64-encoded command' },
+  { level: 'critical', tag: 'security', re: /\s-{1,2}(?:en|enc|enco|encodedcommand)\b/i, reason: 'Attempts to run a base64-encoded command' },
   { level: 'critical', tag: 'security', re: /\bfrombase64string\b|\bbase64\s*-d\b/i, reason: 'Decodes hidden code' },
   { level: 'critical', tag: 'security', re: /\b(?:mimikatz|sekurlsa|lsass(?:\.exe)?|procdump[^\n]*lsass|ntds\.dit|reg\s+save[^\n]*hklm\\(?:sam|system|security))\b/i, reason: 'Attempts to access credentials' },
   { level: 'critical', tag: 'security', re: /\b(?:wevtutil\s+cl|clear-eventlog|clear-event-log)\b/i, reason: 'Clears Windows event logs' },
@@ -80,10 +82,14 @@ const PATTERNS = [
   { level: 'high', tag: 'code', re: /\bnode(?:\.exe)?\s+(?:-e|--eval|-p|--print)\b/i, reason: 'Runs inline Node.js code' },
   { level: 'high', tag: 'code', re: /\b(?:python|python3|py)(?:\.exe)?\s+-c\b/i, reason: 'Runs inline Python code' },
   { level: 'high', tag: 'code', re: /\b(?:powershell|pwsh)(?:\.exe)?\b[^\n]*\s-(?:c|command)\b/i, reason: 'Runs an inline PowerShell command string' },
+  { level: 'high', tag: 'code', re: /\b(?:cmd(?:\.exe)?\s+\/(?:c|k)|(?:bash|sh|dash|zsh)(?:\.exe)?\s+-c)\b/i, reason: 'Runs a command through a nested shell' },
 
   // Medium: writes, network access, installs, process creation.
   { level: 'medium', tag: 'write', re: /\b(?:set-content|add-content|clear-content|clear-item|clear-itemproperty|clear-recyclebin|out-file|set-item|set-itemproperty|new-itemproperty|remove-itemproperty)\b/i, reason: 'Writes or modifies data' },
-  { level: 'medium', tag: 'write', re: /\b(?:new-item|copy-item|move-item|rename-item|mkdir|md|touch|tee-object|tee)\b/i, reason: 'Creates or moves files' },
+  { level: 'medium', tag: 'write', re: /\b(?:new-item|copy-item|move-item|rename-item|mkdir|touch|tee-object|tee)\b/i, reason: 'Creates or moves files' },
+  // `md` is the Windows mkdir alias, but a bare \bmd\b also matches `.md`
+  // file names, which would make every markdown read look like a write.
+  { level: 'medium', tag: 'write', re: /(?:^|[;&|]\s*)md(?:\s|$)/i, reason: 'Creates or moves files' },
   { level: 'medium', tag: 'write', re: /(?:^|[^>])>{1,2}(?!>)/i, reason: 'Redirects output to a file' },
   { level: 'medium', tag: 'package', re: /\b(?:npm|pnpm|yarn)\s+(?:install|add|remove|uninstall|update|upgrade|ci)\b/i, reason: 'Changes Node.js packages' },
   { level: 'medium', tag: 'package', re: /\b(?:pip|pip3)\s+(?:install|download|wheel)\b/i, reason: 'Changes Python packages' },
@@ -123,7 +129,13 @@ const READ_ONLY_POWERSHELL = /^(?:get|test|measure|select|where|foreach|sort|gro
 
 const READ_ONLY_NATIVE = [
   /^(?:dir|ls|pwd|cd|chdir|where|where\.exe|which|type|cat|head|tail|more|findstr|find|echo|hostname|whoami|systeminfo|ipconfig|ping|nslookup|tracert|pathping|tasklist|netstat|getmac|ver|vol|set|cls)\b/i,
-  /^git\s+(?:status|diff|log|show|branch|remote|rev-parse|describe|blame|ls-files|ls-tree|config\s+--get)\b/i,
+  // POSIX inspection tools. Anything that can write is either excluded or
+  // guarded by hasWriteFlags() below.
+  /^(?:grep|egrep|fgrep|wc|stat|file|du|df|tree|cut|uniq|comm|diff|cmp|realpath|readlink|basename|dirname|seq|uname|id|groups|ps|free|uptime|lsblk|lsof|ss|dig|host|getent|jq|sha1sum|sha256sum|sha512sum|md5sum|shasum|base64|od|strings|column|cal|date)\b/i,
+  /^git\s+(?:status|diff|log|show|blame|rev-parse|describe|ls-files|ls-tree)\b/i,
+  /^git\s+branch(?:\s+(?:-a|--all|-r|--remotes|-v{1,2}|--verbose|--list))*\s*$/i,
+  /^git\s+remote(?:\s+(?:-v|--verbose|show\s+\S+))?\s*$/i,
+  /^git\s+config\s+--get\b/i,
   /^node\s+(?:--version|-v)$/i,
   /^npm\s+(?:--version|-v|list|ls|view|info|outdated)\b/i,
   /^(?:python|python3|py)\s+(?:--version|-v)$/i,
@@ -153,6 +165,29 @@ function firstToken(segment) {
   return match ? match[0] : '';
 }
 
+function hasWriteFlags(segment) {
+  // A handful of otherwise read-only tools can be told to write. Read mode
+  // fails closed: the flag costs a denial, never a silent write.
+  if (/(?:^|\s)--output(?:=|\s)/i.test(segment)) return true;
+  const first = (segment.match(/^\S+/) || [''])[0];
+  const name = first.replace(/^.*[\\/]/, '').toLowerCase();
+  const has = (re) => re.test(segment);
+  if (name === 'find') {
+    return has(/(?:^|\s)-(?:delete|exec|execdir|ok|okdir|fprint|fprintf|fls)(?=\s|$)/i);
+  }
+  if (name === 'sort' || name === 'tree') {
+    return has(/(?:^|\s)-o(?=\s|$)/i);
+  }
+  if (name === 'date') {
+    return has(/(?:^|\s)(?:-s|--set)(?=\s|=|$)/i);
+  }
+  if (name === 'hostname') {
+    // `hostname -b/-F/--file` sets the name; `-f`/`-s` only display it.
+    return has(/(?:^|\s)(?:-b|-F|--file)(?=\s|=|$)/i);
+  }
+  return false;
+}
+
 function isReadOnlySegment(segment) {
   const cleaned = stripAssignment(segment);
   if (!cleaned) return true;
@@ -160,6 +195,7 @@ function isReadOnlySegment(segment) {
   if (/^(?:&\s*|\$\()/.test(cleaned)) return false;
   if (/\[[A-Za-z_][\w.]*\]\s*::/.test(cleaned)) return false;
   if (/(?:^|\s)&\s*\S/.test(cleaned)) return false;
+  if (hasWriteFlags(cleaned)) return false;
   const token = firstToken(cleaned);
   if (!token) return false;
   if (READ_ONLY_POWERSHELL.test(token)) return true;

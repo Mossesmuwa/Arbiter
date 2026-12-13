@@ -109,6 +109,16 @@ let clockTimer = 0;
 let startupTimer = 0;
 let bootTimer = 0;
 
+function servicePlatform() {
+  return state.server?.platform || state.boot?.platform || "win32";
+}
+
+function isAbsoluteServicePath(value) {
+  return servicePlatform() === "win32"
+    ? /^(?:[A-Za-z]:[\\/]|\\\\[^\\]+\\[^\\]+)/.test(value)
+    : value.startsWith("/");
+}
+
 /* ---------- Context handed to views ---------- */
 
 const ctx = {
@@ -339,8 +349,9 @@ function gateBrand() {
   return h("div", { class: "gate-brand" },
     h("span", { class: "gate-mark", "aria-hidden": "true" },
       h("svg", { viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "2.1", "stroke-linecap": "round", "stroke-linejoin": "round" },
-        h("path", { d: "M5.5 7.5 10 12l-4.5 4.5" }),
-        h("path", { d: "M12.5 16.5H19" }),
+        h("path", { d: "M12 2.5 20.5 6v5.5c0 5.2-3.1 8.6-8.5 10-5.4-1.4-8.5-4.8-8.5-10V6L12 2.5Z" }),
+        h("path", { d: "M8 11.5h8M12 8.5v6.2" }),
+        h("circle", { cx: "12", cy: "15.5", r: "1.3", fill: "currentColor", stroke: "none" }),
       ),
     ),
     h("span", null,
@@ -399,7 +410,8 @@ function showGateLocked({ title, message, mode, port, openManual = true, errorDe
   $("#gate")?.removeAttribute("hidden");
   const content = $("#gate-content");
   if (!content) return;
-  const tokenPath = "%USERPROFILE%\\.arbiter\\config.json";
+  const isWindows = (state.boot?.platform || "win32") === "win32";
+  const tokenPath = isWindows ? "%USERPROFILE%\\.arbiter\\config.json" : "~/.arbiter/config.json";
   const actions = h("div", { class: "gate-actions" },
     h("button", { type: "button", class: "btn btn-primary", onClick: () => boot() }, icon("refresh", { size: 14 }), "Retry bootstrap"),
     h("button", { type: "button", class: "btn", onClick: () => location.reload() }, "Reload panel"),
@@ -410,14 +422,14 @@ function showGateLocked({ title, message, mode, port, openManual = true, errorDe
     h("h1", { id: "gate-title", text: title }),
     h("p", { class: "gate-lead", text: message }),
     h("ol", { class: "gate-steps" },
-      h("li", null, "Open ", h("code", { text: tokenPath }), " on this Windows account."),
+      h("li", null, "Open ", h("code", { text: tokenPath }), " for this user account."),
       h("li", null, "Copy the current ", h("code", { text: "token" }), " value and confirm the service port (default ", h("code", { text: String(port) }), ")."),
       h("li", null, "Paste both below. The token stays in memory for this tab and is never added to the URL."),
     ),
     errorDetail ? h("div", { class: "gate-error", text: errorDetail }) : null,
     actions,
     manualPairForm(port, openManual),
-    h("p", { class: "gate-footnote", text: "Pair the Firefox extension from Settings after the control panel connects." }),
+    h("p", { class: "gate-footnote", text: "Pair your browser extension from Settings after the control panel connects." }),
   );
 }
 
@@ -648,7 +660,7 @@ function syncFromHello(msg) {
   hideGateAndShowApp();
   renderNow();
   if (state.view === "history" && !state.history.loaded) refreshHistory();
-  if (state.view === "settings" && !state.extension.checked) probeExtension();
+  if (!state.extension.checked && !state.extension.checking) probeExtension();
 
   if (wasReconnect) {
     toast({ tone: "success", title: "Reconnected", message: "Pending approvals, runs, and recent activity are resynced.", timeout: 4500 });
@@ -1565,6 +1577,11 @@ function runTest() {
     toast({ tone: "error", title: "Not connected", message: "Start the Arbiter service and reconnect first." });
     return;
   }
+  if (!state.config.allowedRoots.length && !state.config.projects.length) {
+    toast({ tone: "warning", title: "Choose a project folder first", message: "Add an allowed folder in Settings before running commands." });
+    navigate("settings");
+    return;
+  }
   if (state.emergency.engaged) {
     toast({ tone: "error", title: "Execution blocked", message: "Reset the emergency stop before running a command." });
     return;
@@ -1747,7 +1764,7 @@ function newFolder() {
       input.focus();
       return;
     }
-    const path = joinPath(parent, name);
+    const path = joinPath(parent, name, servicePlatform());
     if (!modal || modal.closed) return;
     modal.body.replaceChildren(waitingPanel("Waiting for approval…", "The service must approve fs.mkdir before the folder is created. This dialog updates automatically."));
     try {
@@ -1777,8 +1794,12 @@ function newFolder() {
 function validateFolderName(name) {
   if (!name) return "Enter a folder name.";
   if (name === "." || name === "..") return "That name is reserved.";
-  if (/[<>:"/\\|?*\u0000-\u001f]/.test(name)) return 'Windows folder names cannot contain < > : " / \\ | ? * or control characters.';
-  if (/[. ]$/.test(name)) return "Windows folder names cannot end with a period or space.";
+  if (servicePlatform() === "win32") {
+    if (/[<>:"/\\|?*\u0000-\u001f]/.test(name)) return 'Windows folder names cannot contain < > : " / \\ | ? * or control characters.';
+    if (/[. ]$/.test(name)) return "Windows folder names cannot end with a period or space.";
+  } else if (/[\/\u0000-\u001f]/.test(name)) {
+    return "Folder names cannot contain / or control characters.";
+  }
   if (name.length > 255) return "The folder name is too long.";
   return "";
 }
@@ -1788,11 +1809,12 @@ function addProject() {
     toast({ tone: "error", title: "Not connected", message: "Adding projects needs an active control channel." });
     return;
   }
-  const pathInput = h("input", { class: "input input-mono", name: "path", placeholder: "C:\\Users\\you\\project", "data-autofocus": "", autocomplete: "off", spellcheck: "false", "aria-label": "Project path" });
+  const windows = servicePlatform() === "win32";
+  const pathInput = h("input", { class: "input input-mono", name: "path", placeholder: windows ? "C:\\Users\\you\\project" : "/home/you/project", "data-autofocus": "", autocomplete: "off", spellcheck: "false", "aria-label": "Project path" });
   const nameInput = h("input", { class: "input", name: "name", placeholder: "Optional friendly name", "aria-label": "Friendly name" });
   const errorLine = h("div", { class: "form-error", hidden: true });
   const form = h("form", { class: "form-stack" },
-    h("div", { class: "field" }, h("label", { class: "field-label", text: "Project path" }), pathInput, h("span", { class: "field-hint", text: "An absolute Windows path. Projects become additional allowed roots." })),
+    h("div", { class: "field" }, h("label", { class: "field-label", text: "Project path" }), pathInput, h("span", { class: "field-hint", text: "An absolute path. Projects become additional allowed roots." })),
     h("div", { class: "field" }, h("label", { class: "field-label", text: "Friendly name" }), nameInput),
     errorLine,
     h("div", { class: "settings-actions" },
@@ -1819,8 +1841,10 @@ function addProject() {
       errorLine.hidden = false;
       return;
     }
-    if (!/^[A-Za-z]:\\/.test(path) && !path.startsWith("\\\\")) {
-      errorLine.replaceChildren(icon("alert", { size: 13 }), "Use an absolute Windows path, for example C:\\Users\\you\\project.");
+    if (!isAbsoluteServicePath(path)) {
+      errorLine.replaceChildren(icon("alert", { size: 13 }), windows
+        ? "Use an absolute Windows path, for example C:\\Users\\you\\project."
+        : "Use an absolute path, for example /home/you/project.");
       errorLine.hidden = false;
       return;
     }
@@ -1864,7 +1888,7 @@ async function removeProject(project) {
     toast({ tone: "success", title: "Project removed", message: name, timeout: 4000 });
     sendSafe("project.list");
     sendSafe("fs.roots");
-    if (state.files.path && normalizePathKey(state.files.path) === normalizePathKey(project.path)) {
+    if (state.files.path && normalizePathKey(state.files.path, servicePlatform()) === normalizePathKey(project.path, servicePlatform())) {
       state.files.path = state.files.roots[0]?.path || null;
       state.files.entries = [];
     }
@@ -1941,14 +1965,14 @@ function saveConcurrency(value) {
 function addRoot(path) {
   const value = toText(path).trim();
   if (!value) {
-    toast({ tone: "warning", title: "Enter a folder path", message: "Use an absolute Windows path, for example C:\\Users\\you\\projects." });
+    toast({ tone: "warning", title: "Enter a folder path", message: servicePlatform() === "win32" ? "Use an absolute Windows path, for example C:\\Users\\you\\projects." : "Use an absolute path, for example /home/you/projects." });
     return;
   }
-  if (!/^[A-Za-z]:\\/.test(value) && !value.startsWith("\\\\")) {
-    toast({ tone: "warning", title: "Absolute path required", message: "Allowed roots must be absolute Windows paths." });
+  if (!isAbsoluteServicePath(value)) {
+    toast({ tone: "warning", title: "Absolute path required", message: servicePlatform() === "win32" ? "Allowed roots must be absolute Windows paths." : "Allowed roots must be absolute paths, starting with /." });
     return;
   }
-  if (state.config.allowedRoots.some((root) => normalizePathKey(root) === normalizePathKey(value))) {
+  if (state.config.allowedRoots.some((root) => normalizePathKey(root, servicePlatform()) === normalizePathKey(value, servicePlatform()))) {
     toast({ tone: "info", title: "Root already allowed", message: value, timeout: 3000 });
     return;
   }
@@ -1971,7 +1995,7 @@ async function removeRoot(path) {
     iconName: "trash",
   });
   if (!ok) return;
-  const next = state.config.allowedRoots.filter((root) => normalizePathKey(root) !== normalizePathKey(value));
+  const next = state.config.allowedRoots.filter((root) => normalizePathKey(root, servicePlatform()) !== normalizePathKey(value, servicePlatform()));
   setConfig({ allowedRoots: next }, { message: "Allowed root removed" });
   window.setTimeout(() => sendSafe("fs.roots"), 700);
 }
@@ -2035,7 +2059,7 @@ function pairExtension() {
   toast({
     tone: "success",
     title: "Pairing signal sent",
-    message: "Keep the Firefox extension installed. If it did not respond, use the manual token steps.",
+    message: "Keep the browser extension installed. If it did not respond, use the manual token steps.",
     timeout: 7000,
   });
 }
@@ -2355,42 +2379,46 @@ function openShortcutHelp() {
         row(["Enter"], "Activate focused control"),
       ),
       notice({ tone: "warn", iconName: "shield", title: "Emergency stop is global.", message: "It kills every process tree, rejects queued approvals, and blocks new work until you confirm a reset." }),
-      notice({ iconName: "info", title: "Approval safety.", message: "The first decision wins. “Approve for session” remembers the exact command or file target until the service restarts." }),
+      notice({ iconName: "info", title: "Approval safety.", message: "The first decision wins. “For 12h” remembers the exact command or file target for up to 12 hours; restarting Arbiter clears it." }),
     ),
     footer: h("button", { type: "button", class: "btn btn-primary", onClick: () => closeModal() }, "Got it"),
   });
 }
 
 function openGuide() {
-  const download = state.extension.available
-    ? h("a", { class: "download-link", href: "/download/extension.xpi", download: "" },
+  const download = state.extension.checking
+    ? notice({ iconName: "info", title: "Checking for the Firefox package…", message: "For Chrome or Brave, build and load the unpacked extension from dist\\chromium." })
+    : state.extension.available
+      ? h("a", { class: "download-link", href: "/download/extension.xpi", download: "" },
         h("span", { class: "quick-icon", "aria-hidden": "true" }, icon("download", { size: 15 })),
         h("span", { class: "quick-copy" },
           h("span", { class: "quick-title", text: "Download extension.xpi" }),
-          h("span", { class: "quick-sub", text: "Signed build served by the local service" }),
+          h("span", { class: "quick-sub", text: "Firefox package · unsigned; release builds require signing" }),
         ),
         h("span", { class: "quick-chevron", "aria-hidden": "true" }, icon("arrowRight", { size: 14 })),
       )
-    : notice({ iconName: "info", title: "No downloadable build found.", message: "Build the extension with npm run build:xpi, then install it in Firefox and restart the service. Recheck from Settings." });
+      : notice({
+          iconName: "info",
+          title: "No Firefox XPI is being served.",
+          message: "For Firefox, run npm run build:xpi (unsigned; release Firefox requires signing). For Chrome or Brave, run npm run build:chromium and load dist\\chromium.",
+        });
 
   openModal({
-    title: "Install & pair the Firefox extension",
-    subtitle: "The extension teaches the AI the arbiter tool fence and relays approvals to this panel.",
+    title: "Set up the browser extension",
+    subtitle: "Install once, pair with this service, and switch it on only for chats where you need it.",
     iconName: "download",
     iconTone: "lime",
     content: h("div", { class: "settings-stack" },
       h("ol", { class: "manual-steps", style: { marginTop: "0" } },
-        h("li", { text: "Install the Arbiter extension in Firefox. Use the signed XPI below or load it temporarily during development." }),
-        h("li", { text: "Pin the extension so its HUD is visible on the chat page." }),
-        h("li", { text: "Open Settings → Pairing here and choose “Pair Firefox extension”, or paste the token and port manually." }),
-        h("li", { text: "Open abliterator.ai and confirm the HUD reports Connected." }),
-        h("li", { text: "Ask the AI for an arbiter-tagged command; approve it here and watch the live output." }),
+        h("li", { text: "Install and pin Arbiter in your browser. The XPI below is an unsigned Firefox package; for Chrome or Brave, load dist\\chromium as an unpacked extension." }),
+        h("li", { text: "Click Pair extension below to connect it to this local service. The pairing token stays on this computer." }),
+        h("li", { text: "Open the extension popup, switch Arbiter on, then open or reload your AI chat. Turn on Agent mode in the HUD and keep Ask selected." }),
       ),
       download,
-      notice({ tone: "warn", iconName: "shield", title: "Keep the extension installed.", message: "The pairing message is a handover, not a download. Removing the extension revokes the UI but not the service token — rotate the token if it leaks." }),
+      notice({ iconName: "shield", title: "You stay in control.", message: "Ask mode shows each command before it runs. Turn the toolbar switch off when you do not need Arbiter; reload an already-open chat to hide the HUD." }),
     ),
     footer: h("div", { style: { display: "flex", gap: "7px", flexWrap: "wrap" } },
-      h("button", { type: "button", class: "btn btn-primary", onClick: () => { pairExtension(); closeModal(); } }, icon("link", { size: 14 }), "Pair Firefox extension"),
+      h("button", { type: "button", class: "btn btn-primary", onClick: () => { pairExtension(); closeModal(); } }, icon("link", { size: 14 }), "Pair extension"),
       h("button", { type: "button", class: "btn", onClick: () => closeModal() }, "Close"),
     ),
   });
