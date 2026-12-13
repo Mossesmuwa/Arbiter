@@ -243,7 +243,7 @@ export function statusTone(status) {
 }
 
 export function runtimeLabel(runtime) {
-  const map = { powershell: "PowerShell", pwsh: "PowerShell 7", cmd: "Command Prompt", node: "Node.js", python: "Python" };
+  const map = { powershell: "PowerShell", pwsh: "PowerShell 7", cmd: "Command Prompt", bash: "Bash", node: "Node.js", python: "Python" };
   return map[toText(runtime).toLowerCase()] || toText(runtime, "shell");
 }
 

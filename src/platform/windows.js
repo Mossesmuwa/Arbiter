@@ -37,6 +37,8 @@ export class WindowsAdapter extends PlatformAdapter {
   get id() { return 'win32'; }
   get name() { return 'Windows'; }
 
+  get preferredRuntimes() { return ['powershell', 'pwsh', 'cmd', 'node', 'python']; }
+
   get capabilities() {
     const list = ['http', 'files', 'mcp', 'notifications', 'startup'];
     for (const runtime of ['powershell', 'pwsh', 'cmd', 'node', 'python']) {

@@ -119,7 +119,7 @@ export class SessionManager extends EventEmitter {
       return deny('busy', `Maximum ${this.config.maxSessions} live terminals reached. Stop one first.`);
     }
 
-    const runtime = String(input.runtime || 'powershell').toLowerCase();
+    const runtime = String(input.runtime || this.platform.defaultRuntime || 'powershell').toLowerCase();
     if (!RUNTIMES.has(runtime)) return deny('invalid', `Unsupported runtime: ${runtime}`);
     if (!this.platform.capabilities.includes(runtime)) {
       return deny('invalid', `${this.label(runtime)} is not available on this machine`);

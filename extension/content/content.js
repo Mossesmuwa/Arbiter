@@ -32,7 +32,7 @@
   globalThis.__arbiterContentLoaded = true;
 
   const adapter = ArbiterAdapters.detect(location);
-  const ALLOWED_RUNTIMES = new Set(["powershell", "pwsh", "cmd", "node", "python", "http"]);
+  const ALLOWED_RUNTIMES = new Set(["powershell", "pwsh", "cmd", "bash", "node", "python", "http"]);
   const READ_ONLY_ACTIONS = new Set([
     "fs.search",
     "fs.tree",
@@ -587,7 +587,7 @@
     return {
       requestId: record.requestId,
       command: meta.command || record.command || "",
-      runtime: meta.runtime || record.runtime || "powershell",
+      runtime: meta.runtime || record.runtime || "",
       cwd: meta.cwd || record.cwd || "",
       status: message.cancelled ? "cancelled" : message.code === 0 ? "done" : "error",
       code: message.code,
@@ -620,7 +620,7 @@
       ...(message.run || {}),
       requestId: message.requestId,
       command: meta.command || "",
-      runtime: meta.runtime || "powershell",
+      runtime: meta.runtime || "",
       cwd: meta.cwd || "",
       status: "denied",
       code: null,
@@ -644,7 +644,7 @@
       sessionId: record.sessionId || "",
       title: meta.title || "",
       command: meta.command || "",
-      runtime: meta.runtime || "powershell",
+      runtime: meta.runtime || "",
       cwd: meta.cwd || "",
       status: record.status || "running",
       code: null,
@@ -818,7 +818,7 @@
       ...meta,
       requestId,
       command: meta.command || (record && record.command) || "",
-      runtime: meta.runtime || "powershell",
+      runtime: meta.runtime || "",
       cwd: meta.cwd || "",
       status: "denied",
       code: null,
@@ -864,7 +864,7 @@
         resolve({
           requestId,
           command: (record && record.meta && record.meta.command) || "",
-          runtime: (record && record.meta && record.meta.runtime) || "powershell",
+          runtime: (record && record.meta && record.meta.runtime) || "",
           status: "error",
           code: null,
           stdout: (record && record.stdout) || "",
@@ -1031,8 +1031,8 @@
       const command = typeof item.command === "string" ? item.command.trim() : "";
       if (!command) continue;
       if (command.length > 8000) return { error: "the command is longer than 8000 characters" };
-      const runtimeRaw = item.runtime == null || item.runtime === "" ? "powershell" : String(item.runtime).toLowerCase();
-      if (!ALLOWED_RUNTIMES.has(runtimeRaw)) {
+      const runtimeRaw = item.runtime == null || item.runtime === "" ? "" : String(item.runtime).toLowerCase();
+      if (runtimeRaw && !ALLOWED_RUNTIMES.has(runtimeRaw)) {
         return { error: `unsupported runtime "${item.runtime}"` };
       }
       let timeoutMs = null;
@@ -1116,8 +1116,8 @@
       const command = typeof item.command === "string" ? item.command.trim() : "";
       if (!command) return { error: "session.start requires a command" };
       if (command.length > 8000) return { error: "the command is longer than 8000 characters" };
-      const runtime = item.runtime == null || item.runtime === "" ? "powershell" : String(item.runtime).toLowerCase();
-      if (!ALLOWED_RUNTIMES.has(runtime)) return { error: `unsupported runtime "${item.runtime}"` };
+      const runtime = item.runtime == null || item.runtime === "" ? "" : String(item.runtime).toLowerCase();
+      if (runtime && !ALLOWED_RUNTIMES.has(runtime)) return { error: `unsupported runtime "${item.runtime}"` };
       return {
         entry: {
           kind: "session_start",
@@ -1127,7 +1127,7 @@
           cwd: typeof item.cwd === "string" ? item.cwd.slice(0, 512) : "",
           title: typeof item.title === "string" ? item.title.slice(0, 120) : "",
           reason: typeof item.reason === "string" ? item.reason.slice(0, 400) : "",
-          label: "start " + runtime + (item.title ? " · " + String(item.title).slice(0, 80) : ""),
+          label: "start " + (runtime || "shell") + (item.title ? " · " + String(item.title).slice(0, 80) : ""),
         },
       };
     }
@@ -2030,7 +2030,7 @@
 
   async function teachAgent(waitLonger) {
     if (teaching) return { ok: false, error: "Arbiter is already preparing the instructions." };
-    const template = String(settings.agentPromptTemplate || "").trim();
+    const template = String(settings.agentPrompt || settings.agentPromptTemplate || "").trim();
     if (!template) {
       const error = "The agent prompt is empty. Add it in Arbiter settings.";
       if (hud) hud.toast(error, "warn");

@@ -295,6 +295,8 @@ export class LinuxAdapter extends PlatformAdapter {
     return `${node} ${entry} --background`;
   }
 
+  get preferredRuntimes() { return ['bash', 'pwsh', 'node', 'python']; }
+
   get capabilities() {
     const list = ['http', 'files', 'mcp'];
     if (this.tools.notify) list.push('notifications');

@@ -68,6 +68,7 @@ Server -> client on success:
     "port": 17373
   },
   "capabilities": ["powershell", "pwsh", "cmd", "node", "python", "files", "mcp", "notifications", "startup"],
+  "defaultRuntime": "powershell",
   "emergency": { "engaged": false, "since": null, "reason": null },
   "config": { "autoApproveReadOnly": false, "allowedRoots": ["C:\\Users\\me"], "projects": [] },
   "pendingApprovals": [],
@@ -96,7 +97,7 @@ then the server closes the socket.
 }
 ```
 
-`runtime` is `powershell`, `pwsh`, `cmd`, `node`, or `python` on Windows, and `bash`, `node`, `python3`, or `pwsh` on Linux. The service defaults to `powershell` when `runtime` is omitted; Linux callers must pass `bash` (or another Linux runtime) explicitly.
+`runtime` is `powershell`, `pwsh`, `cmd`, `node`, or `python` on Windows, and `bash`, `node`, `python3`, or `pwsh` on Linux. When `runtime` is omitted the service uses the machine default announced as `defaultRuntime` in `hello.ok`: `bash` on Linux, `powershell` on Windows (falling back to the first available runtime). A request is denied with `invalid` if the named runtime is not in `capabilities`.
 `cwd` must be inside an allowed root. Defaults to the first allowed root.
 `timeoutMs` is clamped to `[1000, 1800000]`.
 

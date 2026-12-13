@@ -342,7 +342,7 @@ const TOOLS = [
   },
   {
     name: 'run_command',
-    description: 'Run a command with a specific runtime: bash or powershell/pwsh/cmd on Windows, plus node and python on both. Use runtime "http" with a "GET <url>" or "POST <url>" command for a policy-checked HTTP fetch.',
+    description: 'Run a command. When runtime is omitted the machine default is used (bash on Linux, PowerShell on Windows). Runtimes: bash or pwsh on Linux; powershell, pwsh or cmd on Windows; node and python on both. Use runtime "http" with a "GET <url>" or "POST <url>" command for a policy-checked HTTP fetch.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -657,7 +657,9 @@ async function callTool(client, name, args = {}) {
   switch (name) {
     case 'run_powershell':
     case 'run_command': {
-      const runtime = name === 'run_powershell' ? 'powershell' : (args.runtime || 'powershell');
+      // run_command with no runtime lets the service pick this machine's default
+      // (bash on Linux, PowerShell on Windows).
+      const runtime = name === 'run_powershell' ? 'powershell' : (args.runtime || undefined);
       if (!args.command || typeof args.command !== 'string') throw new Error('command is required');
       const result = await client.exec({
         runtime,
@@ -808,7 +810,7 @@ async function callTool(client, name, args = {}) {
     case 'start_terminal': {
       if (!args.command) throw new Error('command is required');
       const result = await client.sessionStart({
-        runtime: args.runtime || 'powershell',
+        runtime: args.runtime || undefined,
         command: args.command,
         cwd: args.cwd,
         title: args.title,
@@ -998,7 +1000,8 @@ async function main() {
             serverInfo: { name: 'arbiter', version: APP_VERSION, title: 'Arbiter' },
             instructions:
               'Arbiter executes commands only after the user approves them. ' +
-              'Use run_powershell for Windows tasks. Never invent command output: ' +
+              'Use run_command for shell work: it defaults to bash on Linux and PowerShell on Windows ' +
+              '(run_powershell is Windows-only). Never invent command output: ' +
               'the tool result contains the real stdout/stderr and exit code.',
           });
           break;

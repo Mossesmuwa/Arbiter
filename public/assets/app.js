@@ -86,6 +86,7 @@ const state = {
   terminals: new Map(),
   terminalDraft: new Map(),
   terminalForm: { runtime: "powershell", command: "", cwd: "", title: "" },
+  defaultRuntime: "",
   terminalError: "",
   outgoingExec: new Map(),
   recent: [],
@@ -559,7 +560,7 @@ function normalizeRun(raw, existing = null) {
   return {
     requestId,
     command: toText(source.command, existing?.command || outgoing.command),
-    runtime: toText(source.runtime, existing?.runtime || outgoing.runtime || "powershell"),
+    runtime: toText(source.runtime, existing?.runtime || outgoing.runtime || state.defaultRuntime || "powershell"),
     cwd: toText(source.cwd, existing?.cwd || outgoing.cwd),
     status,
     code: source.code !== undefined ? toNumber(source.code) : existing?.code ?? null,
@@ -627,6 +628,12 @@ function syncFromHello(msg) {
   state.server = isObject(msg.server) ? msg.server : state.server;
   state.protocol = toNumber(msg.protocol, state.protocol ?? 1);
   state.capabilities = asArray(msg.capabilities).filter((item) => typeof item === "string");
+  state.defaultRuntime = typeof msg.defaultRuntime === "string" ? msg.defaultRuntime : "";
+  // Keep the "new terminal" picker on a runtime this machine really has
+  // (bash on Linux, PowerShell on Windows) instead of a hard-coded default.
+  if (state.defaultRuntime && !state.capabilities.includes(state.terminalForm.runtime)) {
+    state.terminalForm.runtime = state.defaultRuntime;
+  }
   state.emergency = normalizeEmergency(msg.emergency);
   state.config = normalizeConfig({ ...state.config, ...(isObject(msg.config) ? msg.config : {}) });
   if (state.boot) {
@@ -856,7 +863,7 @@ function handleMessage(msg) {
           requestId,
           title: "Terminal request",
           command: "",
-          runtime: "powershell",
+          runtime: state.defaultRuntime || "powershell",
           status: "pending",
           startedAt: Date.now(),
           chunks: [],
@@ -1151,7 +1158,7 @@ function ensureRun(requestId) {
     run = {
       requestId,
       command: toText(outgoing.command),
-      runtime: toText(outgoing.runtime, "powershell"),
+      runtime: toText(outgoing.runtime, state.defaultRuntime || "powershell"),
       cwd: toText(outgoing.cwd),
       status: "running",
       code: null,

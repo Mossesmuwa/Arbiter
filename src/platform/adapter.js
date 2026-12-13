@@ -27,6 +27,20 @@ export class PlatformAdapter {
     return [];
   }
 
+  /** Runtimes in the order a client should prefer them when none is named. */
+  get preferredRuntimes() {
+    return [];
+  }
+
+  /**
+   * Runtime used when a client does not name one: the first preferred runtime
+   * this machine actually has, or null when no command runtime is available.
+   */
+  get defaultRuntime() {
+    const available = new Set(this.capabilities);
+    return this.preferredRuntimes.find((runtime) => available.has(runtime)) || null;
+  }
+
   /**
    * Build a spawn descriptor for a runtime.
    * @param {'powershell'|'pwsh'|'cmd'|'node'|'python'} runtime

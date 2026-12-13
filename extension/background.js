@@ -13,7 +13,7 @@ const api = browser;
 const EXT_VERSION = api.runtime.getManifest().version;
 const HUD_PORT = "arbiter-hud";
 const UI_PORT = "arbiter-ui";
-const ALLOWED_RUNTIMES = new Set(["powershell", "pwsh", "cmd", "node", "python", "http"]);
+const ALLOWED_RUNTIMES = new Set(["powershell", "pwsh", "cmd", "bash", "node", "python", "http"]);
 const ACCESS_MODES = new Set(["ask", "read", "full"]);
 const RUN_OUTPUT_CAP = 512 * 1024;
 const STATE_THROTTLE_MS = 120;
@@ -22,7 +22,9 @@ const PONG_DEADLINE_MS = 70000;
 const OP_TIMEOUT_MS = 30000;
 const RESYNC_THROTTLE_MS = 30000;
 
-const DEFAULT_AGENT_PROMPT = [
+// The Windows-only stock prompt shipped before the prompt became platform-aware.
+// A saved copy of it is treated as "not customized" and upgraded automatically.
+const LEGACY_AGENT_PROMPT_V1 = [
   "You are working with Arbiter, a local execution bridge for this conversation.",
   "",
   "When you need a command run on the user's computer, include a fenced code block tagged `arbiter` containing one JSON object:",
@@ -58,6 +60,69 @@ const DEFAULT_AGENT_PROMPT = [
   "- http.fetch returns the response status, selected headers and body as command output. Never invent output.",
 ].join("\n");
 
+const PLATFORM_PROFILES = {
+  win32: {
+    os: "Windows",
+    shell: "PowerShell",
+    runtime: "powershell",
+    runtimes: ["powershell", "pwsh", "cmd", "node", "python"],
+    command: "Get-ChildItem",
+    home: "C:\\\\Users\\\\me",
+    project: "C:\\\\project",
+    paths: "Windows drive-letter",
+  },
+  linux: {
+    os: "Linux",
+    shell: "bash",
+    runtime: "bash",
+    runtimes: ["bash", "pwsh", "node", "python"],
+    command: "ls -la",
+    home: "/home/me",
+    project: "/home/me/project",
+    paths: "POSIX (/home/...)",
+  },
+};
+
+// Placeholders ({{name}}) are filled in from the machine the service runs on,
+// so the AI gets examples and a runtime list that match that machine.
+const DEFAULT_AGENT_PROMPT = [
+  "You are working with Arbiter, a local execution bridge for this conversation.",
+  "The user's computer runs {{os}}. Write commands for {{shell}} and use {{paths}} paths.",
+  "",
+  "When you need a command run on the user's computer, include a fenced code block tagged `arbiter` containing one JSON object:",
+  "",
+  "```arbiter",
+  '{"command":"{{example_command}}","runtime":"{{default_runtime}}","cwd":"{{example_home}}","reason":"List files"}',
+  "```",
+  "",
+  "Rules:",
+  "- `runtime` must be one of: {{runtimes}}. If you leave it out, {{shell}} is used.",
+  "- One item per block. Up to 5 blocks per reply.",
+  "- `cwd` and `reason` are optional. The reason is shown to the user during approval.",
+  "- Agent mode is a per-conversation switch in the Arbiter HUD. It must be on for `arbiter` blocks to be processed; do not claim a command ran unless you receive its real result.",
+  "- In Ask mode, wait for approval before each command. Read mode permits only read-only actions. Full mode may run allowed non-critical commands without an approval card; critical commands remain blocked.",
+  "- Access mode and Agent mode are user controls. Never change them or work around their restrictions; do not ask for Full mode by default.",
+  "- Never invent output.",
+  "- After you receive a `[ARBITER RESULT ...]` message, use the real output to continue.",
+  "- Prefer read-only commands first and explain destructive actions before requesting them.",
+  "- Do not put command substitution ($(...) or backticks) in commands meant to be read-only; Read mode rejects it.",
+  "- Only `arbiter` blocks are executed; plain {{shell}} or other code fences are ignored.",
+  "",
+  "Advanced actions use the same fence with an `action` field:",
+  '{"action":"session.start","command":"npm run dev","runtime":"{{default_runtime}}","cwd":"{{example_project}}","title":"Dev server","reason":"Keep it running"}',
+  '{"action":"session.write","sessionId":"term_...","data":"help","newline":true}',
+  '{"action":"session.read","sessionId":"term_...","limit":16384}',
+  '{"action":"session.stop","sessionId":"term_...","reason":"done"}',
+  "- session.start needs your approval, then returns a `sessionId` and keeps running. Reuse that id with session.write, session.read and session.stop.",
+  "- Read-only actions need no approval: fs.search {path,query,regex,include,maxResults,contextLines}, fs.tree {path,depth}, fs.stat {path}, git.status {path}, system.processes {filter,limit}, system.ports.",
+  "",
+  "Harness features:",
+  "- Access modes: the user picks ask, read-only or full access in the HUD. In full access your commands run without a card; critical commands stay blocked.",
+  '- Background shell: {"tool":"shell.background","command":"npm run dev","runtime":"{{default_runtime}}","cwd":"{{example_project}}","title":"Dev server"} is the same as session.start and returns a `sessionId` to reuse.',
+  '- Network: {"tool":"http.fetch","url":"https://example.com/data.json","method":"GET","headers":{"Accept":"application/json"},"reason":"Fetch JSON"} (POST may add a `body` string).',
+  "- http.fetch returns the response status, selected headers and body as command output. Never invent output.",
+].join("\n");
+
 const DEFAULT_SETTINGS = {
   port: 17373,
   token: "",
@@ -73,6 +138,7 @@ const state = {
   agentModes: Object.create(null),
   server: null,
   capabilities: [],
+  defaultRuntime: "",
   config: null,
   emergency: { engaged: false, since: null, reason: null },
   approvals: new Map(),
@@ -128,6 +194,57 @@ function cleanText(value, max) {
   return typeof value === "string" ? value.slice(0, max || 8000) : "";
 }
 
+function hostPlatform() {
+  const reported = state.server && typeof state.server.platform === "string" ? state.server.platform : "";
+  if (PLATFORM_PROFILES[reported]) return reported;
+  if (reported) return "linux"; // any other POSIX platform gets the POSIX profile
+  // Not connected yet: the service runs on the same machine as the browser.
+  const ua = typeof navigator !== "undefined" ? String(navigator.userAgent || "") : "";
+  if (/Windows/i.test(ua)) return "win32";
+  if (/Linux|X11/i.test(ua) && !/Android/i.test(ua)) return "linux";
+  return "win32";
+}
+
+/** Runtime used when an item does not name one: what the service announced, else the platform default. */
+function defaultRuntime() {
+  if (state.defaultRuntime && ALLOWED_RUNTIMES.has(state.defaultRuntime)) return state.defaultRuntime;
+  return PLATFORM_PROFILES[hostPlatform()].runtime;
+}
+
+function availableRuntimes() {
+  const profile = PLATFORM_PROFILES[hostPlatform()];
+  const known = new Set(state.capabilities);
+  const list = known.size ? profile.runtimes.filter((runtime) => known.has(runtime)) : profile.runtimes.slice();
+  return (list.length ? list : profile.runtimes).concat("http");
+}
+
+function renderAgentPrompt(template) {
+  const profile = PLATFORM_PROFILES[hostPlatform()];
+  const values = {
+    os: profile.os,
+    shell: profile.shell,
+    paths: profile.paths,
+    default_runtime: defaultRuntime(),
+    runtimes: availableRuntimes().join(", "),
+    example_command: profile.command,
+    example_home: profile.home,
+    example_project: profile.project,
+  };
+  return String(template).replace(/\{\{(\w+)\}\}/g, (match, key) =>
+    Object.prototype.hasOwnProperty.call(values, key) ? values[key] : match,
+  );
+}
+
+/** True for the unmodified stock prompt, in any of its shipped or rendered forms. */
+function isStockPrompt(text) {
+  const value = String(text).trim();
+  return (
+    value === DEFAULT_AGENT_PROMPT.trim() ||
+    value === LEGACY_AGENT_PROMPT_V1.trim() ||
+    value === renderAgentPrompt(DEFAULT_AGENT_PROMPT).trim()
+  );
+}
+
 function normalizeSettings(raw) {
   const merged = { ...DEFAULT_SETTINGS, ...(raw && typeof raw === "object" ? raw : {}) };
   return {
@@ -137,7 +254,9 @@ function normalizeSettings(raw) {
     notify: merged.notify !== false,
     autoTeach: merged.autoTeach !== false,
     agentPromptTemplate:
-      typeof merged.agentPromptTemplate === "string" && merged.agentPromptTemplate.trim()
+      typeof merged.agentPromptTemplate === "string" &&
+      merged.agentPromptTemplate.trim() &&
+      !isStockPrompt(merged.agentPromptTemplate)
         ? merged.agentPromptTemplate
         : DEFAULT_AGENT_PROMPT,
     clientId:
@@ -153,7 +272,13 @@ function publicSettings() {
     autoSendResults: state.settings.autoSendResults,
     notify: state.settings.notify,
     autoTeach: state.settings.autoTeach,
-    agentPromptTemplate: state.settings.agentPromptTemplate,
+    // The stock prompt is shown already filled in for this machine; a customized
+    // prompt is shown as written (it may still use {{placeholders}}).
+    agentPromptTemplate:
+      state.settings.agentPromptTemplate === DEFAULT_AGENT_PROMPT
+        ? renderAgentPrompt(DEFAULT_AGENT_PROMPT)
+        : state.settings.agentPromptTemplate,
+    agentPrompt: renderAgentPrompt(state.settings.agentPromptTemplate),
     hasToken: Boolean(state.settings.token),
     clientId: state.settings.clientId,
   };
@@ -211,8 +336,8 @@ function controlUrl() {
 /* ------------------------------------------------------------------ */
 
 function normalizeRuntime(runtime) {
-  const value = String(runtime || "powershell").toLowerCase();
-  return ALLOWED_RUNTIMES.has(value) ? value : "powershell";
+  const value = String(runtime || "").toLowerCase();
+  return ALLOWED_RUNTIMES.has(value) ? value : defaultRuntime();
 }
 
 function normalizeAccess(access) {
@@ -716,6 +841,7 @@ function buildState() {
     port: state.settings.port,
     server: state.server,
     capabilities: state.capabilities,
+    defaultRuntime: defaultRuntime(),
     config: state.config,
     emergency: state.emergency,
     approvals: [...state.approvals.values()],
@@ -1201,6 +1327,7 @@ function onHelloOk(frame) {
   state.authError = null;
   state.server = frame.server || null;
   state.capabilities = Array.isArray(frame.capabilities) ? frame.capabilities : [];
+  state.defaultRuntime = typeof frame.defaultRuntime === "string" ? frame.defaultRuntime : "";
   state.config = frame.config || null;
   state.emergency = {
     engaged: Boolean(frame.emergency && frame.emergency.engaged),
@@ -1524,7 +1651,7 @@ async function handleAction(message, senderInfo) {
           // Never return the pairing token here: HUD ports from chat pages can
           // send this action, and options/popup only need public settings.
           settings: publicSettings(),
-          defaultAgentPrompt: DEFAULT_AGENT_PROMPT,
+          defaultAgentPrompt: renderAgentPrompt(DEFAULT_AGENT_PROMPT),
           version: EXT_VERSION,
         },
       };
@@ -1553,9 +1680,9 @@ function handleExecRequest(message, senderInfo) {
   if (!command) return { ok: false, error: "Command must be a non-empty string." };
   if (command.length > 8000) return { ok: false, error: "Command is too long (limit 8000 characters)." };
 
-  const runtime = String(request.runtime || "powershell").toLowerCase();
+  const runtime = String(request.runtime || defaultRuntime()).toLowerCase();
   if (!ALLOWED_RUNTIMES.has(runtime)) {
-    return { ok: false, error: `Unsupported runtime "${runtime}". Use powershell, pwsh, cmd, node, python, or http.` };
+    return { ok: false, error: `Unsupported runtime "${runtime}". Use ${availableRuntimes().join(", ")}.` };
   }
   if (!socket || socket.readyState !== WebSocket.OPEN || !state.helloOk) {
     return { ok: false, error: "Not connected to the Arbiter service." };
@@ -1639,9 +1766,9 @@ function startSession(payload, senderInfo) {
   if (!command) return { ok: false, error: "Command must be a non-empty string." };
   if (command.length > 8000) return { ok: false, error: "Command is too long (limit 8000 characters)." };
 
-  const runtime = String(payload.runtime || "powershell").toLowerCase();
+  const runtime = String(payload.runtime || defaultRuntime()).toLowerCase();
   if (!ALLOWED_RUNTIMES.has(runtime)) {
-    return { ok: false, error: `Unsupported runtime "${runtime}". Use powershell, pwsh, cmd, node, python, or http.` };
+    return { ok: false, error: `Unsupported runtime "${runtime}". Use ${availableRuntimes().join(", ")}.` };
   }
   if (!socket || socket.readyState !== WebSocket.OPEN || !state.helloOk) {
     return { ok: false, error: "Not connected to the Arbiter service." };

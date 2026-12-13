@@ -117,6 +117,11 @@ export class ExecutionEngine extends EventEmitter {
       .map((entry) => ({ ...entry, restored: true }));
   }
 
+  /** Runtime used when a request does not name one (bash on Linux, PowerShell on Windows). */
+  defaultRuntime() {
+    return this.platform?.defaultRuntime || 'powershell';
+  }
+
   emitEvent(message) {
     this.emit('event', { ts: Date.now(), ...message });
   }
@@ -272,7 +277,8 @@ export class ExecutionEngine extends EventEmitter {
       return deny('busy', `Maximum ${this.config.maxConcurrent} concurrent commands reached`);
     }
 
-    const runtime = String(input.runtime || 'powershell').toLowerCase();
+    const runtime = String(input.runtime || this.defaultRuntime() || '').toLowerCase();
+    if (!runtime) return deny('invalid', 'No command runtime is available on this machine');
     if (!RUNTIMES.has(runtime)) return deny('invalid', `Unsupported runtime: ${runtime}`);
     // HTTP fetch is built into Node, so it does not depend on a shell probe.
     if (runtime !== 'http' && !this.platform.capabilities.includes(runtime)) {
