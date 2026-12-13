@@ -708,7 +708,11 @@
       toast("Arbiter instructions sent to the active chat.", "success");
     } catch (error) {
       const detail = error && error.message ? error.message : String(error);
-      toast("Could not reach the active chat: " + detail, "error");
+      if (/receiving end does not exist|could not establish connection|no receiver/i.test(detail)) {
+        toast("Arbiter is not active in this chat tab. Copy any draft, reload the chat, then try again.", "error");
+      } else {
+        toast("Could not reach the active chat: " + detail, "error");
+      }
     } finally {
       ui.teachBtn.disabled = !extensionEnabled;
     }
