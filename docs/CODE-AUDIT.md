@@ -26,9 +26,10 @@ access used. Probes were executed with `node <file>` from
 ## Fixed since the first pass
 
 A second pass re-read the code on 2026-12-13 and confirmed the following fixes.
-The table rows for #1, #2, #3, #4, #5, #6, #7, #10, #11, #13 and #16 are now `fixed`;
-#8 is `partially fixed`. The detailed sections keep the original evidence and add a
-"Fixed (verified)" line.
+The table rows for #1, #2, #3, #4, #5, #6, #7, #9, #10, #11, #13, #14, #16 and #18 are
+now `fixed`; #8 and #12 are `partially fixed`. The detailed sections keep the
+original evidence and add a "Fixed (verified)" or "Partially fixed (verified)"
+line.
 
 - **#1 Pairing token logging** — the token is no longer logged; the line now points at the control panel and config.json (src/index.js:217).
 - **#2 `/api/bootstrap`** — cross-site `Sec-Fetch-Site` is rejected and responses set `Cache-Control: no-store` plus `X-Content-Type-Options: nosniff` (src/server/http.js:172-184).
@@ -55,16 +56,16 @@ matches `src/mcp/mcp-server.js`, and `fs.stat.result` documents `kind`
 | 6 | medium | Secrets/logging | `redactEntry` exempts `path`, `url`, `site`, `targetPath`, `cwd`, `id`, `requestId`, `approvalId` from redaction, so credentials embedded in URLs are persisted unredacted | src/util/redact.js:33 | fixed |
 | 7 | medium | Secrets/logging | `audit.jsonl` and the service log are created without a restrictive mode (audit.js:38, logger.js:52) while config is 0600 | src/engine/audit.js:38; src/logger.js:52; src/config.js:285 | fixed |
 | 8 | medium | Risk engine | Risk-engine gaps: short encoded commands (`powershell -EncodedCommand AQ`), `cmd /c`/`cmd /c powershell ...` obfuscation, nested shells, `node -e`/`python -c` under the powershell runtime are not flagged critical | src/engine/risk.js:32; 14-42; 111-127; 180-189 | partially fixed |
-| 9 | medium | Filesystem | TOCTOU between path/symlink validation and the actual write; `copy` does not reject a symlinked source | src/engine/files.js:554-575; 655-682 | by-code-inspection |
+| 9 | medium | Filesystem | TOCTOU between path/symlink validation and the actual write; `copy` does not reject a symlinked source | src/engine/files.js:554-575; 655-682 | fixed |
 | 10 | medium | MCP | Duplicate `sessionStart` method (the later, shorter approval wait wins) | src/mcp/mcp-server.js:300, 320 | fixed |
 | 11 | medium | MCP | Duplicate MCP request ids overwrite `pending`, so the first request hangs the full timeout | src/mcp/mcp-server.js:120-122; 250-276 | fixed |
-| 12 | medium | Terminals | `session.write` / `session.stop` have no authorization check and no emergency check | src/server/ws.js:233-246; src/engine/sessions.js:372-382, 406-417 | by-code-inspection |
+| 12 | medium | Terminals | `session.write` / `session.stop` have no authorization check and no emergency check | src/server/ws.js:233-246; src/engine/sessions.js:372-382, 406-417 | partially fixed |
 | 13 | medium | Command execution | `SystemService.ps()` inherits the full environment (including `ARBITER_TOKEN`/`ARBITER_HOME`), unlike engine spawns which strip them | src/engine/system.js:35-43; src/platform/windows.js:219-220 | fixed |
-| 14 | medium | Extension | Pairing token is stored in `browser.storage.local` (readable by extension content scripts/pages) | extension/background.js:487-491 | by-code-inspection |
+| 14 | medium | Extension | Pairing token was stored in `browser.storage.local` (readable by extension content scripts/pages) | extension/background.js:487-491 | fixed |
 | 15 | low | Trust boundary | WS/HTTP origin checks allow a missing `Origin` header | src/server/ws.js:27; src/server/http.js:70-75 | by-design (loopback-only mitigation) |
 | 16 | low | Risk engine | `node -e` / `python -c` under the powershell runtime are not flagged as code execution | src/engine/risk.js:180-189 | fixed |
 | 17 | low | Risk engine | `cd` is whitelisted as read-only although it changes the shell's working directory in persistent terminals | src/engine/risk.js:114 | confirmed (probe) |
-| 18 | low | System service | Screenshot approval payload declares `readOnly: true` although it captures the whole screen | src/engine/system.js:214-220 | confirmed (code) |
+| 18 | low | System service | Screenshot approval payload declares `readOnly: true` although it captures the whole screen | src/engine/system.js:214-220 | fixed |
 
 ## Detailed findings
 
@@ -319,6 +320,14 @@ Fix: open the file/directory with `O_NOFOLLOW`/lstat-and-verify immediately
 before the operation, re-verify containment after resolution, and reject
 symlinked sources in `copy`.
 
+Fixed (verified): writes resolve with `followFinal: false`, reject a symlink
+final component, then lstat the resolved path again and reject a symlink before
+writing. Writes now go to a sibling temp file and are renamed into place, so the
+final component is replaced atomically rather than followed. `copy` re-checks
+the source after approval and refuses a swapped symlink. Tests cover the
+symlink-write and atomic-write cases; the copy test self-skips where the OS
+denies link creation.
+
 ### 10. MCP bridge contains a duplicate `sessionStart` method (Medium)
 
 Evidence: `src/mcp/mcp-server.js:300` (`async sessionStart({ runtime, command, cwd, reason, title })`) and `src/mcp/mcp-server.js:320`
@@ -374,6 +383,14 @@ but write/stop are not).
 Fix: check emergency state and scope terminal write/stop to the owning
 session/client.
 
+Partially fixed (verified): emergency stop now refuses stdin at both
+`src/server/ws.js:250-264` and `src/engine/sessions.js:384-392` (tests:
+`tests/unit.test.js`). The engine re-checks, so the WS gate is defense in
+depth. `session.write` also validates a trimmed non-empty `sessionId`,
+`string`/non-empty/≤64 KiB `data`, and rejects unknown terminals.
+Per-owner/role scoping of write/stop is still absent: any authenticated client
+can still drive any terminal.
+
 ### 13. SystemService.ps inherits the full environment (Medium)
 
 Evidence: `src/engine/system.js:35-43` uses `execFileAsync` without an
@@ -405,6 +422,17 @@ the root credential for the loopback service.
 
 Fix: consider storing only a pairing flag and re-fetching the token from
 `/api/bootstrap`, or at least document the exposure.
+
+Fixed (verified by code inspection): `saveSettings()` persists
+`settingsForStorage(next)` with `token: ''` (extension/background.js:163-165,
+801); the token lives in `browser.storage.session` plus background memory
+(extension/background.js:167-191), which content scripts cannot read.
+`settings.get`/`state.get` return `publicSettings()` exposing only `hasToken`
+(extension/background.js:138-148, 1444-1454). `/api/bootstrap` enforces a
+loopback Host, same-origin/extension Origin and `Sec-Fetch-Site:
+same-origin|none` (src/server/http.js:159-193). Page-initiated pairing is
+confined to 127.0.0.1/localhost on the paired port (extension/content/pair.js:34-62;
+extension/background.js:1755-1763).
 
 ### 15. Missing Origin header is accepted (Low)
 
@@ -458,6 +486,10 @@ misleading.
 Impact: UI shows "read-only" for a privacy-sensitive capture.
 
 Fix: set `readOnly: false`.
+
+Fixed (verified): the screenshot action now declares `readOnly: false` with
+`privacy`/`screenshot` tags, so the UI no longer presents a screen capture as
+read-only.
 
 ---
 

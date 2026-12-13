@@ -2,10 +2,11 @@
 
 **Status: experimental; CI-tested, not yet validated on real desktops.**
 
-Linux is exercised by GitHub Actions on `ubuntu-latest` (Node 20 and 22) and
-locally only through unit tests that skip on non-Linux hosts. Windows remains
-the reference implementation. Treat Linux as suitable for headless/protocol
-use until someone validates it on real GNOME, KDE, and Wayland desktops.
+Linux is exercised by GitHub Actions on `ubuntu-latest` (Node 20 and 22); the
+matrix was green at commit `bf71574` on 2026-12-13. Locally the adapter tests
+skip on non-Linux hosts. Windows remains the reference implementation. Treat
+Linux as suitable for headless/protocol use until someone validates it on real
+GNOME, KDE, and Wayland desktops.
 
 ## Supported
 

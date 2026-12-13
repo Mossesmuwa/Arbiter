@@ -83,6 +83,8 @@ If any automated check fails, stop and fix it before manual testing. The error o
 
 Perform the checks in order. Each check has a **PASS** criterion; a check that cannot be performed is **BLOCKED**, not passed.
 
+> **Current status (0.1.0):** the automated suite in §1 passes on Windows. The manual browser round-trip in §C–§H has **not** been executed against a human-driven Firefox + Abliterator.ai session in this build environment; treat it as **BLOCKED / unverified** until a person runs it and records evidence. Do not mark the release fully accepted on automated tests alone.
+
 ### A. Install and start the service
 
 - [ ] **A1. Install per-user.**

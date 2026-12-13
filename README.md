@@ -2,9 +2,11 @@
 
 **Human-approved execution for AI.**
 
+[![CI](https://github.com/Mossesmuwa/Arbiter/actions/workflows/ci.yml/badge.svg)](https://github.com/Mossesmuwa/Arbiter/actions/workflows/ci.yml)
+
 Arbiter connects the AI chat you already use to a real terminal on your own machine — without handing the model the keys. The AI proposes commands in a tagged `arbiter` code block. You see the exact command, working directory, risk level, and reason, then approve or deny it. Arbiter runs it locally and streams the real output back into the conversation.
 
-> **Release status: v0.1.0.** Windows 10/11 is the reference platform and the only one validated end to end on a desktop. A Linux adapter ships as **experimental** (CI-tested, no desktop validation yet — see [docs/LINUX.md](docs/LINUX.md)). The Firefox extension, Chromium build (Brave/Chrome/Edge), local Node.js service, MCP server, control panel, and per-user installer are included. The Tauri desktop shell in `desktop/` is a scaffold that has **not** been compiled or shipped. See [Roadmap](#roadmap).
+> **Release status: v0.1.0.** Windows 10/11 is the reference platform and the only one validated end to end on a desktop. A Linux adapter ships as **experimental**; its test matrix (Ubuntu + Windows, Node 20/22) is green in CI, but there is no real-desktop validation yet — see [docs/LINUX.md](docs/LINUX.md). The Firefox extension, Chromium build (Brave/Chrome/Edge), local Node.js service, MCP server, control panel, and per-user installer are included. The Tauri desktop shell in `desktop/` is a scaffold that has **not** been compiled or shipped. See [Roadmap](#roadmap).
 
 [Quick start](#5-minute-quickstart) · [Install guide](docs/INSTALL.md) · [Linux](docs/LINUX.md) · [Brave/Chrome](docs/BROWSERS.md) · [Architecture](#architecture) · [Security](docs/SECURITY.md) · [Acceptance tests](docs/ACCEPTANCE.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
