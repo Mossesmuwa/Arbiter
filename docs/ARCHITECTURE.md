@@ -471,7 +471,7 @@ The content script never sees the pairing token. Pairing is handled by `content/
 
 ### Teaching the model
 
-The extension ships an agent prompt template and can insert it into the composer (**Teach**). The prompt tells the model to use `arbiter` fences, one JSON command per block, at most 5 blocks per reply, to never invent output, and to continue from `[ARBITER RESULT ...]` follow-ups. It also describes the access modes and the `http.fetch` and `shell.background` tools. The prompt is editable in the extension options.
+The extension ships an agent prompt template and can send it to the conversation from **Teach AI to use Arbiter**. The prompt tells the model to use `arbiter` fences, one JSON command per block, at most 5 blocks per reply, to respect Agent mode and the selected Ask/Read/Full access mode, never invent output, and continue from `[ARBITER RESULT ...]` follow-ups. It also describes the `http.fetch` and `shell.background` tools. The prompt is editable in the extension options. Chat sites do not expose their system-role prompt to extensions, so this is sent as a regular chat message. The button will not overwrite a non-empty composer draft.
 
 ### Site adapters
 

@@ -2053,11 +2053,6 @@
         if (hud) hud.toast("Could not load the agent prompt into the composer.", "error");
         return;
       }
-      if (!auto) {
-        if (hud) hud.toast("Agent prompt loaded — press Send in the chat.", "success");
-        composer.focus({ preventScroll: true });
-        return;
-      }
       await sleep(150);
       adapter.submit(composer);
       for (let i = 0; i < 14; i++) {

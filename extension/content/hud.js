@@ -1035,8 +1035,8 @@
           </div>
 
           <div class="teach-row" id="teachRow" hidden>
-            <button class="btn small ghost" id="teachBtn" type="button">Teach AI the protocol</button>
-            <span class="hint">Sends the Arbiter prompt into this chat.</span>
+            <button class="btn small ghost" id="teachBtn" type="button">Teach AI to use Arbiter</button>
+            <span class="hint">Sends setup instructions as a message in this chat.</span>
           </div>
 
           <section class="section" id="approvalsSection" hidden>
@@ -2140,7 +2140,7 @@
       setTeaching(busy) {
         state.teaching = Boolean(busy);
         ui.teachBtn.disabled = state.teaching;
-        ui.teachBtn.textContent = state.teaching ? "Preparing…" : "Teach AI the protocol";
+        ui.teachBtn.textContent = state.teaching ? "Sending…" : "Teach AI to use Arbiter";
       },
 
       setApprovals,

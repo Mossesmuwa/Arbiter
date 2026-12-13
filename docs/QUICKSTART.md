@@ -75,7 +75,7 @@ The extension popup should show a connected state. The control panel should list
 1. With the toolbar switch on, open or reload Abliterator.ai (or another supported chat).
 2. Click the Arbiter HUD.
 3. Enable **Agent mode** for this conversation.
-4. If the prompt is not already installed, click **Teach** and send the inserted message.
+4. By default, enabling Agent mode sends the setup instructions automatically. If auto-send is off, click **Teach AI to use Arbiter**; it sends a chat message and will not replace an existing draft.
 5. Ask:
 
    > Use Arbiter to list the files in my project folder and show the Git status.
