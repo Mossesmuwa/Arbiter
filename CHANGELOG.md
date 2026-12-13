@@ -39,6 +39,7 @@ Arbiter connects AI chat to a local Node.js service so an AI can propose PowerSh
 - Chromium (MV3) build for Brave, Chrome, and Edge from the same source, with a service-worker shim and the same HUD/approval flow.
 - Site hints for Abliterator.ai, ChatGPT, Claude, Grok, Perplexity, Copilot, DeepSeek, Mistral Le Chat, and Venice AI; generic DOM heuristics for other chat UIs.
 - Local control panel at `http://127.0.0.1:17373/` with Overview, Approvals, Runs, Terminals, Files, History, and Settings.
+- Keyboard and screen-reader support across the control panel, popup, options, and HUD: skip links, landmarks, focus trapping and restore, `aria-live` regions without double announcements, focusable command/output blocks, and muted-text contrast at or above 4.5:1.
 - Control-panel pairing via a localhost `postMessage` bridge; the token is never placed in a URL.
 - stdio MCP server (`node src/mcp/mcp-server.js`) exposing execution, workspace, terminal, and machine tools to MCP clients. The bridge never executes directly, so approvals and emergency stop still apply.
 - Machine tools: process list/kill, listening ports, Git status/diff/log, screenshots (PNG image content over MCP), clipboard read/write, open URL/path, and system info.

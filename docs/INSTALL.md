@@ -56,6 +56,15 @@ script, but it is only used when `ISCC.exe` is installed at build time; otherwis
 npm run build:installer
 ```
 
+**Verification status:** `scripts\install.ps1` is exercised end to end in a
+temporary sandbox (fresh install, idempotent re-run, health on a temp port,
+uninstall with and without `-RemoveData`, `-DryRun`, and dangerous-root
+refusal). The IExpress EXE is built from the same freshly staged payload and
+structurally contains `install.cmd`, `payload.zip`, and `README-INSTALL.txt`,
+but it has **not** been executed against a real profile in this environment, so
+IExpress argument forwarding (for example `-InstallDir`) remains unproven. For
+a guaranteed scripted install, use `npm run install:user`.
+
 ## Option B — from source
 
 ```powershell
