@@ -139,11 +139,38 @@ function Stage-Payload {
     Write-Step 'Staging payload'
     if ($SkipPayload) {
         Write-Detail 'Skipping staging (-SkipPayload); using existing payload.'
-        if (-not (Test-Path -LiteralPath (Join-Path $payloadDir 'src\index.js'))) {
-            throw "installer\payload is missing src\index.js; run without -SkipPayload."
+        # A reused payload must still be complete AND current. Reusing an old
+        # payload used to ship stale install.ps1/uninstall.ps1 logic silently,
+        # so check every file the staging step would produce and warn when the
+        # staged launchers no longer match scripts\.
+        $expected = @(
+            'src\index.js',
+            'package.json',
+            'dist\arbiter-extension.xpi',
+            'OpenControlPanel.vbs',
+            'stop-service.ps1',
+            'scripts\install.ps1',
+            'scripts\uninstall.ps1',
+            'scripts\start-background.js',
+            'scripts\launch-hidden.vbs'
+        )
+        foreach ($item in $expected) {
+            if (-not (Test-Path -LiteralPath (Join-Path $payloadDir $item) -PathType Leaf)) {
+                throw "installer\payload is missing $item; run without -SkipPayload so it is staged."
+            }
         }
-        if (-not (Test-Path -LiteralPath (Join-Path $payloadDir 'dist\arbiter-extension.xpi'))) {
-            throw 'installer\payload is missing dist\arbiter-extension.xpi; run without -SkipPayload so the extension package is rebuilt and staged.'
+        $staleCount = 0
+        foreach ($name in @('install.ps1', 'uninstall.ps1', 'start-background.js', 'launch-hidden.vbs')) {
+            $repoFile = Join-Path $root ('scripts\' + $name)
+            $stagedFile = Join-Path $payloadDir ('scripts\' + $name)
+            if ((Test-Path -LiteralPath $repoFile -PathType Leaf) -and
+                ((Get-FileHash -LiteralPath $repoFile -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $stagedFile -Algorithm SHA256).Hash)) {
+                Write-Warn "installer\payload\scripts\$name differs from scripts\$name; this build would ship stale installer logic."
+                $staleCount++
+            }
+        }
+        if ($staleCount -gt 0) {
+            Write-Warn 'Re-run without -SkipPayload (or stage the payload again) before shipping this artifact.'
         }
         return
     }

@@ -52,6 +52,9 @@ Arbiter connects AI chat to a local Node.js service so an AI can propose PowerSh
 **Packaging and operations**
 
 - Per-user installer (`dist/ArbiterSetup-0.1.0.exe`) with no administrator requirement, install to `%LOCALAPPDATA%\Programs\Arbiter`, Start Menu shortcut, optional run-at-login, and uninstaller.
+- Installer flags `-InstallDir`, `-DataDir`, and `-Port`, with a health check that verifies the responder identifies as `arbiter` before reporting success.
+- Uninstaller keeps the data directory by default and deletes it only with `-RemoveData`, and only when the path matches the one recorded at install time.
+- Build-time guard: reusing `installer\payload` with `-SkipPayload` now requires the full staged file set and warns when launcher scripts drift from `scripts\`, so a release cannot silently ship stale installer logic.
 - Firefox add-on package (`dist/arbiter-extension.xpi`) for manual installation via `about:addons`.
 - Chromium unpacked build (`dist/chromium/`) and `dist/arbiter-chromium.zip` for Brave/Chrome/Edge.
 - Linux platform adapter (experimental): `bash`/Node/`python3`/`pwsh` execution in process groups, `/proc` inspection, XDG/systemd user startup, and structured failures for missing desktop tools. GitHub Actions runs the suite on `ubuntu-latest`; see [docs/LINUX.md](docs/LINUX.md).
