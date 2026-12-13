@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import { WebSocket } from 'ws';
+import { PROTOCOL_VERSION } from '../src/config.js';
+import { createWsServer } from '../src/server/ws.js';
 import { analyzeCommand } from '../src/engine/risk.js';
 import { ApprovalManager } from '../src/engine/approvals.js';
 import { Config } from '../src/config.js';
@@ -520,4 +524,166 @@ test('file service: atomic write replaces content and leaves no temp files', asy
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+/* ------------------------------------------------------------------ */
+/* WebSocket boundary: emergency gate + session.write validation       */
+/* ------------------------------------------------------------------ */
+
+const WS_TOKEN = 'unit-test-pairing-token-0123456789';
+
+function wsHarness({ engaged = false, reason = null } = {}) {
+  const calls = [];
+  const engine = {
+    on() {},
+    off() {},
+    getEmergencyState: () => ({ engaged, reason }),
+    listApprovals: () => [],
+    listRuns: () => [],
+    listSessions: () => [],
+    getRecent: () => [],
+    stats: () => ({ terminals: 0 }),
+    sessionWrite: (sessionId, data) => {
+      calls.push({ op: 'write', sessionId, data });
+      return { ok: true, sessionId };
+    },
+    sessionStop: (sessionId) => {
+      calls.push({ op: 'stop', sessionId });
+      return { ok: true, sessionId, status: 'stopping' };
+    },
+    sessionOutput: (sessionId) => {
+      calls.push({ op: 'output', sessionId });
+      return null;
+    },
+  };
+  const server = http.createServer();
+  const wsServer = createWsServer({
+    server,
+    config: { token: WS_TOKEN, publicConfig: () => ({ port: 0 }) },
+    engine,
+    files: {},
+    system: null,
+    adapter: { capabilities: ['powershell'] },
+    audit: { append() {} },
+    logger: null,
+    getPort: () => server.address().port,
+  });
+  return { calls, engine, server, wsServer };
+}
+
+async function wsConnect({ port, token = WS_TOKEN, role = 'extension' }) {
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+  const queue = [];
+  const waiters = [];
+  ws.on('message', (raw) => {
+    const message = JSON.parse(raw.toString('utf8'));
+    const waiter = waiters.shift();
+    if (waiter) waiter(message);
+    else queue.push(message);
+  });
+  // Auth failures close the socket from the server side; never let a late
+  // socket error become an unhandled exception in the test runner.
+  ws.on('error', () => {});
+  const next = (timeoutMs = 3_000) =>
+    new Promise((resolve, reject) => {
+      if (queue.length) {
+        resolve(queue.shift());
+        return;
+      }
+      const timer = setTimeout(() => reject(new Error('timed out waiting for a websocket message')), timeoutMs);
+      waiters.push((message) => {
+        clearTimeout(timer);
+        resolve(message);
+      });
+    });
+  await new Promise((resolve, reject) => {
+    ws.once('open', resolve);
+    ws.once('error', reject);
+  });
+  ws.send(JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, role, token, clientId: 'unit-ws' }));
+  const hello = await next();
+  return { ws, next, hello };
+}
+
+async function withWsHarness(options, run) {
+  const harness = wsHarness(options);
+  await new Promise((resolve, reject) => {
+    harness.server.once('error', reject);
+    harness.server.listen(0, '127.0.0.1', resolve);
+  });
+  const port = harness.server.address().port;
+  let client = null;
+  try {
+    await run({ ...harness, port, connect: (extra) => wsConnect({ port, ...extra }).then((made) => (client = made)) });
+  } finally {
+    try { client?.ws.close(); } catch { /* ignore */ }
+    harness.wsServer.close();
+    await new Promise((resolve) => harness.server.close(resolve));
+  }
+}
+
+test('websocket: session.write is refused while emergency stop is engaged', async () => {
+  await withWsHarness({ engaged: true, reason: 'Test emergency' }, async ({ calls, connect }) => {
+    const client = await connect();
+    assert.equal(client.hello.type, 'hello.ok');
+    assert.equal(client.hello.emergency.engaged, true);
+
+    client.ws.send(JSON.stringify({ type: 'session.write', opId: 'op_1', sessionId: 'term_1', data: 'dir' }));
+    const blocked = await client.next();
+    assert.equal(blocked.type, 'session.write.result');
+    assert.equal(blocked.opId, 'op_1');
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.reason, 'emergency-stop');
+    assert.match(blocked.message, /Test emergency/);
+    assert.deepEqual(calls, [], 'engine.sessionWrite must not be reached');
+
+    // Stopping stays allowed so terminals can still be torn down.
+    client.ws.send(JSON.stringify({ type: 'session.stop', sessionId: 'term_1', reason: 'cleanup' }));
+    const stopped = await client.next();
+    assert.equal(stopped.type, 'session.stop.result');
+    assert.equal(stopped.ok, true);
+    assert.deepEqual(calls, [{ op: 'stop', sessionId: 'term_1' }]);
+  });
+});
+
+test('websocket: session.write validates sessionId and data', async () => {
+  await withWsHarness({}, async ({ calls, connect }) => {
+    const client = await connect();
+    assert.equal(client.hello.type, 'hello.ok');
+
+    client.ws.send(JSON.stringify({ type: 'session.write', data: 'dir' }));
+    const noSession = await client.next();
+    assert.equal(noSession.type, 'error');
+    assert.equal(noSession.code, 'bad-session');
+
+    client.ws.send(JSON.stringify({ type: 'session.write', sessionId: '  ', data: 'dir' }));
+    assert.equal((await client.next()).code, 'bad-session');
+
+    client.ws.send(JSON.stringify({ type: 'session.write', sessionId: 'term_1', data: 42 }));
+    assert.equal((await client.next()).code, 'bad-data');
+
+    client.ws.send(JSON.stringify({ type: 'session.write', sessionId: 'term_1', data: 'x'.repeat(64 * 1024 + 1) }));
+    const tooLarge = await client.next();
+    assert.equal(tooLarge.code, 'bad-data');
+    assert.match(tooLarge.message, /limited to/);
+
+    client.ws.send(JSON.stringify({ type: 'session.write', sessionId: 'term_1', data: 'echo hi' }));
+    const written = await client.next();
+    assert.equal(written.type, 'session.write.result');
+    assert.equal(written.ok, true);
+    assert.deepEqual(calls, [{ op: 'write', sessionId: 'term_1', data: 'echo hi' }]);
+
+    // Unknown terminals surface as a structured error, not a crash.
+    client.ws.send(JSON.stringify({ type: 'session.output', sessionId: 'term_missing' }));
+    const missing = await client.next();
+    assert.equal(missing.code, 'session-not-found');
+  });
+});
+
+test('websocket: hello rejects a wrong pairing token', async () => {
+  await withWsHarness({}, async ({ connect }) => {
+    const client = await connect({ token: 'wrong-token-that-is-long-enough' });
+    assert.equal(client.hello.type, 'hello.error');
+    assert.equal(client.hello.code, 'bad-token');
+  });
 });

@@ -28,7 +28,10 @@ export class ApprovalManager {
     const timer = setTimeout(() => {
       this.decide(approvalId, 'timeout', 'system', { note: 'Approval timed out' });
     }, approval.expiresAt - createdAt);
-    timer.unref?.();
+    // Do not unref this timer. A pending approval is a promise callers await;
+    // if the timer is unref'd the event loop can empty before it fires (Node
+    // 20/22 test runner cancels the await). The service already keeps the loop
+    // alive via its HTTP server, and shutdown() clears every pending timer.
     this.pending.set(approvalId, { approval, resolve, timer });
     return { approval, promise };
   }

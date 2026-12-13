@@ -919,7 +919,7 @@
           </div>
           <div class="hdr-actions">
             <span class="badge-count" id="headerCount" hidden aria-label="Pending items">0</span>
-            <button class="icon-btn" id="collapseBtn" type="button" title="Collapse panel" aria-label="Collapse Arbiter panel">${ICONS.chevron}</button>
+            <button class="icon-btn" id="collapseBtn" type="button" title="Collapse panel" aria-label="Collapse Arbiter panel" aria-expanded="true" aria-controls="body">${ICONS.chevron}</button>
           </div>
         </header>
 
@@ -951,7 +951,7 @@
               <div class="agent-hint" id="agentHint">Enable to let the AI request commands.</div>
             </div>
             <label class="switch" title="Toggle agent mode">
-              <input type="checkbox" id="agentToggle" aria-label="Agent mode" />
+              <input type="checkbox" id="agentToggle" aria-label="Agent mode" aria-describedby="agentHint" />
               <span class="track" aria-hidden="true"></span>
             </label>
           </div>
@@ -962,17 +962,18 @@
           </div>
 
           <section class="section" id="approvalsSection" hidden>
-            <div class="section-head"><span>Approvals</span><span class="count" id="approvalCount"></span></div>
+            <div class="section-head"><span role="heading" aria-level="2">Approvals</span><span class="count" id="approvalCount"></span></div>
+            <div class="sr-only" id="approvalStatus" role="status" aria-live="polite"></div>
             <div class="stack" id="approvalList"></div>
           </section>
 
           <section class="section" id="runsSection" hidden>
-            <div class="section-head"><span>Activity</span><span class="count" id="runCount"></span></div>
+            <div class="section-head"><span role="heading" aria-level="2">Activity</span><span class="count" id="runCount"></span></div>
             <div class="stack" id="runList"></div>
           </section>
 
           <section class="section" id="sessionsSection" hidden>
-            <div class="section-head"><span>Terminals</span><span class="count" id="sessionCount"></span></div>
+            <div class="section-head"><span role="heading" aria-level="2">Terminals</span><span class="count" id="sessionCount"></span></div>
             <div class="stack" id="sessionList"></div>
           </section>
 
@@ -1027,6 +1028,7 @@
       teachBtn: $("teachBtn"),
       approvalsSection: $("approvalsSection"),
       approvalCount: $("approvalCount"),
+      approvalStatus: $("approvalStatus"),
       approvalList: $("approvalList"),
       runsSection: $("runsSection"),
       runCount: $("runCount"),
@@ -1058,6 +1060,7 @@
       teaching: false,
       approvals: new Map(),
       approvalEls: new Map(),
+      announcedApprovals: -1,
       runs: new Map(),
       runEls: new Map(),
       sessions: new Map(),
@@ -1162,13 +1165,16 @@
     }
 
     function setCollapsed(collapsed, persist) {
+      const wasCollapsed = state.collapsed;
       state.collapsed = Boolean(collapsed);
       ui.panel.hidden = state.collapsed;
       ui.pill.hidden = !state.collapsed;
+      ui.collapseBtn.setAttribute("aria-expanded", state.collapsed ? "false" : "true");
       host.style.width = state.collapsed ? "auto" : "364px";
       if (!state.collapsed) clampPosition();
       if (persist !== false) savePrefs();
       if (state.collapsed) ui.pill.focus({ preventScroll: true });
+      else if (wasCollapsed) ui.collapseBtn.focus({ preventScroll: true });
     }
 
     function beginDrag(event) {
@@ -1889,6 +1895,14 @@
       ui.pillCount.hidden = pending === 0;
       ui.headerCount.textContent = String(pending);
       ui.pillCount.textContent = String(pending);
+      ui.headerCount.setAttribute("aria-label", pending ? `${pending} pending items` : "No pending items");
+      ui.pill.setAttribute("aria-label", pending ? `Open Arbiter panel, ${pending} pending` : "Open Arbiter panel");
+      if (approvals !== state.announcedApprovals) {
+        state.announcedApprovals = approvals;
+        ui.approvalStatus.textContent = approvals
+          ? `${approvals} ${approvals === 1 ? "approval" : "approvals"} waiting.`
+          : "No approvals waiting.";
+      }
       if (ui.emptyState.hidden) return;
       if (state.agentMode) {
         ui.emptyTitle.textContent = "Listening for commands";
