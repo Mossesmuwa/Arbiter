@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { analyzeCommand } from './risk.js';
+import { normalizeAccess } from './access.js';
 import { randomId } from '../util/id.js';
 
 const RUNTIMES = new Set(['powershell', 'pwsh', 'cmd', 'bash', 'node', 'python']);
@@ -14,6 +15,7 @@ const RUNTIME_LABEL = {
 };
 const MAX_COMMAND_LENGTH = 16_384;
 const MAX_WRITE_LENGTH = 64 * 1024;
+const READ_ONLY_SESSION_MESSAGE = 'Read-only mode blocks terminal sessions because a terminal can change your PC.';
 
 function text(value, max = 500) {
   return String(value ?? '').trim().slice(0, max);
@@ -78,6 +80,7 @@ export class SessionManager extends EventEmitter {
         status: session.status,
         risk: session.risk.level,
         source: session.source,
+        access: session.access,
         outputBytes: session.outputBytes,
         truncated: session.truncated,
       }));
@@ -121,6 +124,7 @@ export class SessionManager extends EventEmitter {
     if (!this.platform.capabilities.includes(runtime)) {
       return deny('invalid', `${this.label(runtime)} is not available on this machine`);
     }
+    const access = normalizeAccess(input.access);
     const command = typeof input.command === 'string' ? input.command.trim() : '';
     if (!command) return deny('invalid', 'Command is empty');
     if (command.length > MAX_COMMAND_LENGTH) {
@@ -135,6 +139,22 @@ export class SessionManager extends EventEmitter {
     }
 
     const risk = analyzeCommand(command, runtime);
+
+    // A terminal can always mutate the machine, so read-only mode refuses all
+    // sessions regardless of the initial command.
+    if (access === 'read') {
+      this.audit.append({
+        event: 'session.denied',
+        requestId,
+        runtime,
+        command,
+        reason: 'read-only',
+        by: 'policy',
+        access,
+      });
+      return deny('read-only', READ_ONLY_SESSION_MESSAGE);
+    }
+
     if (this.config.blockCritical && risk.level === 'critical') {
       this.audit.append({
         event: 'session.blocked',
@@ -145,6 +165,7 @@ export class SessionManager extends EventEmitter {
         risk,
         reason: 'blocked-critical',
         by: 'policy',
+        access,
       });
       return deny(
         'blocked-critical',
@@ -164,6 +185,7 @@ export class SessionManager extends EventEmitter {
       reason: text(input.reason, 500),
       source,
       risk,
+      access,
       client: { role: text(client.role, 32), clientId: text(client.clientId, 120) },
     };
 
@@ -175,8 +197,30 @@ export class SessionManager extends EventEmitter {
       cwd,
       risk,
       source,
+      access,
       client: payload.client,
     });
+
+    if (access === 'full') {
+      this.audit.append({
+        event: 'session.auto_approved',
+        requestId,
+        runtime,
+        command,
+        cwd,
+        risk,
+        reason: 'Full access mode',
+        by: 'policy',
+        access,
+      });
+      const completion = Promise.resolve(
+        this.spawnSession({ ...payload, approvalId: null, approvedBy: 'full-access' }),
+      );
+      return {
+        ack: { type: 'session.queued', requestId, approvalId: null, status: 'approved' },
+        completion,
+      };
+    }
 
     const made = this.engine.createApproval(payload);
     const completion = made.promise.then((decision) => {
@@ -233,6 +277,7 @@ export class SessionManager extends EventEmitter {
         reason: spec.reason,
         source: spec.source,
         risk: spec.risk,
+        access: spec.access,
         approvalId: spec.approvalId,
         approvedBy: spec.approvedBy,
         pid: child.pid ?? null,
@@ -308,6 +353,7 @@ export class SessionManager extends EventEmitter {
         pid: session.pid,
         startedAt: session.startedAt,
         risk: session.risk,
+        access: session.access,
         status: session.status,
       });
 

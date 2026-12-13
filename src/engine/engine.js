@@ -6,10 +6,12 @@ import { EventEmitter } from 'node:events';
 import { ApprovalManager } from './approvals.js';
 import { SessionManager } from './sessions.js';
 import { analyzeCommand } from './risk.js';
+import { isReadOnlyAllowed, normalizeAccess, READ_ONLY_MESSAGE } from './access.js';
+import { normalizeFetchSpec, runHttpFetch } from './http-fetch.js';
 import { randomId, hashValue } from '../util/id.js';
 import { assertInsideRoots, canonicalPath, expandPath } from '../util/paths.js';
 
-const RUNTIMES = new Set(['powershell', 'pwsh', 'cmd', 'bash', 'node', 'python']);
+const RUNTIMES = new Set(['powershell', 'pwsh', 'cmd', 'bash', 'node', 'python', 'http']);
 const RUNTIME_LABEL = {
   powershell: 'PowerShell',
   pwsh: 'PowerShell 7',
@@ -17,6 +19,7 @@ const RUNTIME_LABEL = {
   bash: 'Bash',
   node: 'Node.js',
   python: 'Python',
+  http: 'HTTP',
 };
 const MAX_COMMAND_LENGTH = 16_384;
 const MAX_STORED_OUTPUT = 512 * 1024;
@@ -34,6 +37,31 @@ function sanitizeSource(source) {
     conversationId: text(source.conversationId, 160),
     messageId: text(source.messageId, 160),
   };
+}
+
+function classifyHttpRisk(method) {
+  const safe = method === 'GET';
+  return {
+    level: safe ? 'low' : 'medium',
+    score: safe ? 10 : 40,
+    readOnly: safe,
+    reasons: [safe ? 'Read-only HTTP GET request' : 'HTTP request can change remote state'],
+    tags: ['network'],
+    runtime: 'http',
+  };
+}
+
+function httpHost(url) {
+  try {
+    return new URL(url).host;
+  } catch {
+    return 'URL';
+  }
+}
+
+function approvalTitle(runtime, fetchSpec) {
+  if (runtime === 'http' && fetchSpec) return `Fetch ${httpHost(fetchSpec.url)}`;
+  return `Run ${RUNTIME_LABEL[runtime] || runtime} command`;
 }
 
 function approvalHash(payload) {
@@ -246,27 +274,62 @@ export class ExecutionEngine extends EventEmitter {
 
     const runtime = String(input.runtime || 'powershell').toLowerCase();
     if (!RUNTIMES.has(runtime)) return deny('invalid', `Unsupported runtime: ${runtime}`);
-    if (!this.platform.capabilities.includes(runtime)) {
+    // HTTP fetch is built into Node, so it does not depend on a shell probe.
+    if (runtime !== 'http' && !this.platform.capabilities.includes(runtime)) {
       return deny('invalid', `${RUNTIME_LABEL[runtime] || runtime} is not available on this machine`);
     }
+    const access = normalizeAccess(input.access);
 
-    const command = typeof input.command === 'string' ? input.command.trim() : '';
+    const rawCommand = typeof input.command === 'string' ? input.command.trim() : '';
+    let command = rawCommand;
+    let fetchSpec = null;
+    if (runtime === 'http') {
+      const normalized = normalizeFetchSpec(input.fetch, rawCommand);
+      if (!normalized.ok) return deny('invalid', normalized.error);
+      fetchSpec = normalized.spec;
+      command = `${fetchSpec.method} ${fetchSpec.url}`;
+    }
     if (!command) return deny('invalid', 'Command is empty');
     if (command.length > MAX_COMMAND_LENGTH) {
       return deny('invalid', `Command is longer than ${MAX_COMMAND_LENGTH} characters`);
     }
 
     let cwd;
-    try {
-      cwd = this.resolveCwd(input.cwd);
-    } catch (error) {
-      return deny('invalid', error.message);
+    if (runtime === 'http') {
+      // A fetch does not need a working directory; show the first configured
+      // root without requiring it to exist on disk.
+      cwd = this.allowedRoots()[0] || process.cwd();
+    } else {
+      try {
+        cwd = this.resolveCwd(input.cwd);
+      } catch (error) {
+        return deny('invalid', error.message);
+      }
     }
 
     const timeoutMs = this.normalizeTimeout(input.timeoutMs);
     const reason = text(input.reason, 500);
     const source = sanitizeSource(input.source);
-    const risk = analyzeCommand(command, runtime);
+    const risk = runtime === 'http' ? classifyHttpRisk(fetchSpec.method) : analyzeCommand(command, runtime);
+
+    // Read-only mode is an explicit request-level promise: anything that is
+    // not provably read-only is refused before it can reach an approval card.
+    if (access === 'read' && !isReadOnlyAllowed(risk)) {
+      this.audit.append({
+        event: 'exec.denied',
+        requestId,
+        runtime,
+        command,
+        cwd,
+        risk,
+        reason: 'read-only',
+        by: 'policy',
+        source,
+        access,
+      });
+      return deny('read-only', READ_ONLY_MESSAGE);
+    }
+
     if (this.config.blockCritical && risk.level === 'critical') {
       this.audit.append({
         event: 'exec.blocked',
@@ -278,6 +341,7 @@ export class ExecutionEngine extends EventEmitter {
         reason: 'blocked-critical',
         by: 'policy',
         source,
+        access,
       });
       return deny(
         'blocked-critical',
@@ -293,6 +357,9 @@ export class ExecutionEngine extends EventEmitter {
       reason,
       source,
       risk,
+      access,
+      tool: runtime === 'http' ? 'http.fetch' : null,
+      fetch: fetchSpec,
       client: { role: text(client.role, 32), clientId: text(client.clientId, 120) },
       approvalId: null,
       approvedBy: null,
@@ -306,27 +373,61 @@ export class ExecutionEngine extends EventEmitter {
       cwd,
       risk,
       source,
+      access,
+      tool: spec.tool,
       client: spec.client,
     });
 
     const approvalPayload = {
       requestId,
       kind: 'exec',
-      title: `Run ${RUNTIME_LABEL[runtime] || runtime} command`,
+      title: approvalTitle(runtime, fetchSpec),
       command,
       runtime,
       cwd,
       reason,
       source,
       risk,
+      access,
+      tool: spec.tool,
       client: spec.client,
     };
     const hash = approvalHash(approvalPayload);
+
+    if (access === 'read') {
+      this.audit.append({
+        event: 'exec.auto_approved',
+        requestId,
+        runtime,
+        reason: 'Read-only access mode',
+        risk,
+        access,
+      });
+      const completion = this.startRun({ ...spec, approvedBy: 'policy' });
+      return {
+        ack: { type: 'exec.queued', requestId, approvalId: null, status: 'approved' },
+        completion,
+      };
+    }
+
+    if (access === 'full') {
+      this.audit.append({
+        event: 'exec.auto_approved',
+        requestId,
+        runtime,
+        reason: 'Full access mode',
+        risk,
+        access,
+      });
+      const completion = this.startRun({ ...spec, approvedBy: 'full-access' });
+      return {
+        ack: { type: 'exec.queued', requestId, approvalId: null, status: 'approved' },
+        completion,
+      };
+    }
+
     const allowedBySession = this.sessionAllowed(approvalPayload, hash);
-    const allowedByPolicy =
-      this.config.autoApproveReadOnly &&
-      risk.level === 'low' &&
-      risk.readOnly === true;
+    const allowedByPolicy = this.config.autoApproveReadOnly && isReadOnlyAllowed(risk);
     const needsApproval = !allowedBySession && !allowedByPolicy;
 
     if (needsApproval) {
@@ -361,10 +462,12 @@ export class ExecutionEngine extends EventEmitter {
     this.audit.append({
       event: 'exec.auto_approved',
       requestId,
+      runtime,
       reason: allowedBySession
         ? 'Exact command approved for this session'
         : 'Read-only command approved by policy',
       risk,
+      access,
     });
     const completion = this.startRun({ ...spec, approvedBy });
     return {
@@ -389,6 +492,11 @@ export class ExecutionEngine extends EventEmitter {
         this.emitEvent({ type: 'exec.denied', requestId: spec.requestId, reason: 'busy' });
         this.recordDenied(spec, 'busy', { by: 'system' });
         resolve({ status: 'denied', reason: 'busy' });
+        return;
+      }
+
+      if (spec.runtime === 'http') {
+        this.startHttpRun(spec, resolve);
         return;
       }
 
@@ -432,90 +540,7 @@ export class ExecutionEngine extends EventEmitter {
       };
       this.runs.set(spec.requestId, run);
 
-      const finish = (result = {}) => {
-        if (run.finished) return;
-        run.finished = true;
-        if (run.timer) clearTimeout(run.timer);
-        run.cleanup?.();
-        this.runs.delete(spec.requestId);
-        const durationMs = Date.now() - run.startedAt;
-        const code = result.code ?? null;
-        const timedOut = run.killReason === 'timeout';
-        const cancelled = run.killReason === 'cancel' || run.killReason === 'emergency';
-        const exit = {
-          type: 'exec.exit',
-          requestId: spec.requestId,
-          code,
-          signal: result.signal ?? null,
-          timedOut,
-          cancelled,
-          durationMs,
-          truncated: run.truncated,
-          pid: run.pid,
-          error: result.error || null,
-        };
-        this.emitEvent(exit);
-
-        const status = result.error
-          ? 'error'
-          : timedOut
-            ? 'timed-out'
-            : cancelled
-              ? 'cancelled'
-              : code === 0
-                ? 'success'
-                : 'failed';
-
-        const historyEntry = {
-          id: spec.requestId,
-          ts: Date.now(),
-          kind: 'exec',
-          title: `${RUNTIME_LABEL[spec.runtime] || spec.runtime} command`,
-          command: spec.command,
-          cwd: spec.cwd,
-          runtime: spec.runtime,
-          risk: spec.risk.level,
-          decision: 'approved',
-          by: spec.approvedBy || 'unknown',
-          status,
-          exitCode: code,
-          durationMs,
-          truncated: run.truncated,
-          timedOut,
-          cancelled,
-          reason: spec.reason,
-          source: spec.source,
-        };
-        this.pushHistory(historyEntry);
-        this.audit.append({
-          event: 'exec.finished',
-          history: true,
-          ...historyEntry,
-          error: result.error || null,
-        });
-
-        if (this.config.notifications && durationMs > 15_000 && !cancelled) {
-          const label = RUNTIME_LABEL[spec.runtime] || spec.runtime;
-          this.platform.notify({
-            title: status === 'success' ? 'Arbiter command finished' : 'Arbiter command failed',
-            message: `${label} exited with ${code ?? 'unknown'} after ${Math.round(durationMs / 1000)}s`,
-          }).catch(() => {});
-        }
-
-        resolve({
-          status: 'exited',
-          code,
-          signal: result.signal ?? null,
-          timedOut,
-          cancelled,
-          durationMs,
-          truncated: run.truncated,
-          pid: run.pid,
-          stdout: run.stdout.join(''),
-          stderr: run.stderr.join(''),
-          error: result.error || null,
-        });
-      };
+      const finish = (result = {}) => this.finishRun(spec, run, result, resolve);
 
       const onData = (streamName) => (chunk) => {
         if (run.finished) return;
@@ -574,6 +599,8 @@ export class ExecutionEngine extends EventEmitter {
           pid: run.pid,
           startedAt: run.startedAt,
           runtime: spec.runtime,
+          access: spec.access,
+          tool: spec.tool || null,
         });
         run.timer = setTimeout(() => {
           if (run.finished || run.killReason) return;
@@ -592,6 +619,251 @@ export class ExecutionEngine extends EventEmitter {
       child.once('close', (code, signal) => {
         finish({ code, signal });
       });
+    });
+  }
+
+  finishRun(spec, run, result, resolve) {
+    if (run.finished) return;
+    run.finished = true;
+    if (run.timer) clearTimeout(run.timer);
+    run.cleanup?.();
+    this.runs.delete(spec.requestId);
+    const durationMs = Date.now() - run.startedAt;
+    const code = result.code ?? null;
+    const timedOut = run.killReason === 'timeout';
+    const cancelled = run.killReason === 'cancel' || run.killReason === 'emergency';
+    const exit = {
+      type: 'exec.exit',
+      requestId: spec.requestId,
+      code,
+      signal: result.signal ?? null,
+      timedOut,
+      cancelled,
+      durationMs,
+      truncated: run.truncated,
+      pid: run.pid,
+      runtime: spec.runtime,
+      access: spec.access,
+      tool: spec.tool || null,
+      error: result.error || null,
+    };
+    this.emitEvent(exit);
+
+    const status = result.error
+      ? 'error'
+      : timedOut
+        ? 'timed-out'
+        : cancelled
+          ? 'cancelled'
+          : code === 0
+            ? 'success'
+            : 'failed';
+
+    const historyEntry = {
+      id: spec.requestId,
+      ts: Date.now(),
+      kind: 'exec',
+      title: `${RUNTIME_LABEL[spec.runtime] || spec.runtime} command`,
+      command: spec.command,
+      cwd: spec.cwd,
+      runtime: spec.runtime,
+      access: spec.access,
+      tool: spec.tool || null,
+      risk: spec.risk.level,
+      decision: 'approved',
+      by: spec.approvedBy || 'unknown',
+      status,
+      exitCode: code,
+      durationMs,
+      truncated: run.truncated,
+      timedOut,
+      cancelled,
+      reason: spec.reason,
+      source: spec.source,
+    };
+    this.pushHistory(historyEntry);
+    this.audit.append({
+      event: 'exec.finished',
+      history: true,
+      ...historyEntry,
+      error: result.error || null,
+    });
+
+    if (this.config.notifications && durationMs > 15_000 && !cancelled) {
+      const label = RUNTIME_LABEL[spec.runtime] || spec.runtime;
+      this.platform.notify({
+        title: status === 'success' ? 'Arbiter command finished' : 'Arbiter command failed',
+        message: `${label} exited with ${code ?? 'unknown'} after ${Math.round(durationMs / 1000)}s`,
+      }).catch(() => {});
+    }
+
+    resolve({
+      status: 'exited',
+      code,
+      signal: result.signal ?? null,
+      timedOut,
+      cancelled,
+      durationMs,
+      truncated: run.truncated,
+      pid: run.pid,
+      stdout: run.stdout.join(''),
+      stderr: run.stderr.join(''),
+      error: result.error || null,
+    });
+  }
+
+  /**
+   * HTTP runs share the normal run lifecycle (started/output/exit, cancel,
+   * timeout, emergency stop) without spawning a child process.
+   */
+  startHttpRun(spec, resolve) {
+    if (this.shuttingDown) {
+      this.emitEvent({ type: 'exec.denied', requestId: spec.requestId, reason: 'shutting-down' });
+      resolve({ status: 'denied', reason: 'shutting-down' });
+      return;
+    }
+    if (this.emergency.engaged) {
+      this.emitEvent({ type: 'exec.denied', requestId: spec.requestId, reason: 'emergency-stop' });
+      resolve({ status: 'denied', reason: 'emergency-stop' });
+      return;
+    }
+    if (this.runs.size >= this.config.maxConcurrent) {
+      this.emitEvent({ type: 'exec.denied', requestId: spec.requestId, reason: 'busy' });
+      this.recordDenied(spec, 'busy', { by: 'system' });
+      resolve({ status: 'denied', reason: 'busy' });
+      return;
+    }
+
+    const network = this.config.network || {
+      allowHosts: [],
+      maxBytes: 524_288,
+      timeoutMs: 20_000,
+      followRedirects: 3,
+    };
+    const effectiveTimeoutMs = Math.max(1, Math.min(spec.timeoutMs, network.timeoutMs));
+    const abort = new AbortController();
+    const run = {
+      ...spec,
+      pid: null,
+      child: null,
+      abort,
+      startedAt: Date.now(),
+      seq: 0,
+      outputBytes: 0,
+      stdoutBytes: 0,
+      stderrBytes: 0,
+      stdout: [],
+      stderr: [],
+      truncated: false,
+      killReason: null,
+      finished: false,
+      cleanup: null,
+      timer: null,
+    };
+    this.runs.set(spec.requestId, run);
+
+    this.emitEvent({
+      type: 'exec.started',
+      requestId: spec.requestId,
+      pid: null,
+      startedAt: run.startedAt,
+      runtime: spec.runtime,
+      access: spec.access,
+      tool: spec.tool || null,
+    });
+
+    run.timer = setTimeout(() => {
+      if (run.finished || run.killReason) return;
+      run.killReason = 'timeout';
+      this.logger?.warn('http fetch timed out', { requestId: spec.requestId });
+      try { abort.abort(new Error('Request timed out')); } catch { /* best effort */ }
+    }, effectiveTimeoutMs);
+    run.timer.unref?.();
+
+    this.runHttpTask(spec, { signal: abort.signal, timeoutMs: effectiveTimeoutMs + 1_000 })
+      .then((result) => {
+        if (run.finished) return;
+        if (run.killReason) {
+          this.finishRun(spec, run, { code: null, signal: null, error: null }, resolve);
+          return;
+        }
+        const stdout = this.httpStdout(result);
+        const stderr = result.ok
+          ? ''
+          : result.error
+            || (result.status != null ? `HTTP ${result.status} ${result.statusText || ''}`.trim() : 'Fetch failed');
+        this.appendHttpOutput(run, 'stdout', stdout);
+        this.appendHttpOutput(run, 'stderr', stderr);
+        run.truncated = run.truncated || Boolean(result.truncated);
+        this.finishRun(spec, run, {
+          code: result.ok ? 0 : 1,
+          signal: null,
+          error: result.error || null,
+        }, resolve);
+      })
+      .catch((error) => {
+        if (run.finished) return;
+        const abortReason = run.killReason;
+        this.finishRun(spec, run, {
+          code: null,
+          signal: null,
+          error: abortReason ? null : error.message,
+        }, resolve);
+      });
+  }
+
+  runHttpTask(spec, { signal, timeoutMs }) {
+    const network = this.config.network || {};
+    return runHttpFetch(spec.fetch, {
+      allowHosts: network.allowHosts,
+      maxBytes: network.maxBytes,
+      timeoutMs,
+      followRedirects: network.followRedirects,
+      signal,
+    });
+  }
+
+  httpStdout(result) {
+    if (result.status == null) return '';
+    const lines = [`HTTP ${result.status} ${result.statusText || ''}`.trimEnd()];
+    for (const [name, value] of Object.entries(result.headers || {})) {
+      lines.push(`${name}: ${value}`);
+    }
+    const head = lines.join('\n');
+    return result.body ? `${head}\n\n${result.body}` : `${head}\n`;
+  }
+
+  appendHttpOutput(run, stream, data) {
+    if (!data) return;
+    const chunkText = String(data);
+    const bytes = Buffer.byteLength(chunkText, 'utf8');
+    run.seq += 1;
+    if (run.outputBytes + bytes > this.config.maxOutputBytes) {
+      run.truncated = true;
+      this.emitEvent({
+        type: 'exec.output',
+        requestId: run.requestId,
+        stream: 'stderr',
+        seq: run.seq,
+        data: '\n[Arbiter: output limit reached; further output is hidden]\n',
+        notice: true,
+      });
+      return;
+    }
+    run.outputBytes += bytes;
+    if (stream === 'stdout') {
+      run.stdout.push(chunkText);
+      run.stdoutBytes += bytes;
+    } else {
+      run.stderr.push(chunkText);
+      run.stderrBytes += bytes;
+    }
+    this.emitEvent({
+      type: 'exec.output',
+      requestId: run.requestId,
+      stream,
+      seq: run.seq,
+      data: chunkText,
     });
   }
 
@@ -620,6 +892,7 @@ export class ExecutionEngine extends EventEmitter {
     const run = this.runs.get(id);
     if (run) {
       if (!run.killReason) run.killReason = 'cancel';
+      try { run.abort?.abort(new Error('Cancelled')); } catch { /* best effort */ }
       this.platform.killTree(run.pid, run.child);
       this.emitEvent({ type: 'exec.cancelling', requestId: id, by });
       this.audit.append({ event: 'exec.cancelled', requestId: id, by });
@@ -642,6 +915,8 @@ export class ExecutionEngine extends EventEmitter {
       command: spec.command,
       cwd: spec.cwd,
       runtime: spec.runtime,
+      access: spec.access,
+      tool: spec.tool || null,
       risk: spec.risk.level,
       decision: 'denied',
       by: result.by || 'system',
@@ -677,6 +952,8 @@ export class ExecutionEngine extends EventEmitter {
       runtime: run.runtime,
       command: run.command,
       cwd: run.cwd,
+      access: run.access,
+      tool: run.tool || null,
       pid: run.pid,
       startedAt: run.startedAt,
       elapsedMs: now - run.startedAt,
@@ -704,6 +981,7 @@ export class ExecutionEngine extends EventEmitter {
       this.emitEvent({ type: 'emergency.state', ...this.emergency });
       for (const run of this.runs.values()) {
         if (!run.killReason) run.killReason = 'emergency';
+        try { run.abort?.abort(new Error('Emergency stop is engaged')); } catch { /* best effort */ }
         this.platform.killTree(run.pid, run.child);
       }
       this.sessions.stopAll('Emergency stop is engaged', 'system');
@@ -739,6 +1017,7 @@ export class ExecutionEngine extends EventEmitter {
     this.shuttingDown = true;
     for (const run of this.runs.values()) {
       if (!run.killReason) run.killReason = 'shutdown';
+      try { run.abort?.abort(new Error('Service is shutting down')); } catch { /* best effort */ }
       this.platform.killTree(run.pid, run.child);
     }
     this.sessions.shutdown();

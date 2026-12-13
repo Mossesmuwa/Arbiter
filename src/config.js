@@ -35,6 +35,33 @@ const DEFAULTS = Object.freeze({
   maxSessions: 6,
   maxSessionMs: 86_400_000,
   sessionIdleTimeoutMs: 0,
+  network: {
+    allowHosts: [],
+    maxBytes: 524_288,
+    timeoutMs: 20_000,
+    followRedirects: 3,
+  },
+  runner: {
+    enabled: true,
+    maxOutputBytes: 1_048_576,
+    defaultTimeoutMs: 120_000,
+    maxTimeoutMs: 3_600_000,
+    signalGraceMs: 5_000,
+    maxSessions: 8,
+    pty: 'auto',
+    dryRun: false,
+    redact: true,
+    sandbox: {
+      enabled: false,
+      maxMemoryMb: 2_048,
+      maxProcesses: 64,
+    },
+    profile: {
+      allow: [],
+      deny: [],
+    },
+    hosts: [],
+  },
   theme: 'dark',
 });
 
@@ -79,6 +106,112 @@ function normalizeProjects(values) {
     projects.push({ name: safeName(item.name, path.basename(rawPath)), path: rawPath });
   }
   return projects;
+}
+
+function isHostname(value) {
+  return /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(value);
+}
+
+function normalizeAllowHosts(values) {
+  if (!Array.isArray(values)) return [];
+  const seen = new Set();
+  const hosts = [];
+  for (const value of values) {
+    if (typeof value !== 'string') continue;
+    let host = value.trim().toLowerCase().replace(/\.$/, '');
+    if (!host) continue;
+    if (host.startsWith('*.')) {
+      const rest = host.slice(2);
+      if (!isHostname(rest)) continue;
+      host = `*.${rest}`;
+    } else if (!isHostname(host)) {
+      continue;
+    }
+    if (seen.has(host)) continue;
+    seen.add(host);
+    hosts.push(host);
+  }
+  return hosts;
+}
+
+function normalizeNetwork(value) {
+  const raw = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  return {
+    allowHosts: normalizeAllowHosts(raw.allowHosts),
+    maxBytes: clampInt(raw.maxBytes, 1, 16_000_000, DEFAULTS.network.maxBytes),
+    timeoutMs: clampInt(raw.timeoutMs, 1_000, 120_000, DEFAULTS.network.timeoutMs),
+    followRedirects: clampInt(raw.followRedirects, 0, 10, DEFAULTS.network.followRedirects),
+  };
+}
+
+function normalizeHostList(value) {
+  if (!Array.isArray(value)) return [];
+  const hosts = [];
+  const seen = new Set();
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object') continue;
+    const name = safeName(entry.name, 'host').toLowerCase().replace(/[^a-z0-9._-]/g, '').slice(0, 60);
+    if (!name || seen.has(name)) continue;
+    const kind = ['local', 'ssh', 'winrm', 'serial'].includes(entry.kind) ? entry.kind : 'local';
+    const host = {
+      name,
+      kind,
+      address: typeof entry.address === 'string' ? entry.address.trim().slice(0, 255) : '',
+      user: typeof entry.user === 'string' ? entry.user.trim().slice(0, 120) : '',
+      port: clampInt(entry.port, 0, 65_535, 0),
+      tags: Array.isArray(entry.tags)
+        ? [...new Set(entry.tags.filter((tag) => typeof tag === 'string').map((tag) => tag.trim().slice(0, 40)).filter(Boolean))]
+        : [],
+      jump: typeof entry.jump === 'string' ? entry.jump.trim().slice(0, 60) : '',
+      proxyCommand: typeof entry.proxyCommand === 'string' ? entry.proxyCommand.slice(0, 500) : '',
+    };
+    seen.add(name);
+    hosts.push(host);
+  }
+  return hosts;
+}
+
+function normalizeStringList(value, max = 200) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  for (const entry of value) {
+    if (typeof entry !== 'string') continue;
+    const text = entry.trim();
+    if (!text || text.length > max) continue;
+    out.push(text);
+  }
+  return [...new Set(out)];
+}
+
+function normalizeRunner(value) {
+  const raw = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  const sandbox = raw.sandbox && typeof raw.sandbox === 'object' && !Array.isArray(raw.sandbox) ? raw.sandbox : {};
+  const profile = raw.profile && typeof raw.profile === 'object' && !Array.isArray(raw.profile) ? raw.profile : {};
+  let pty = 'auto';
+  if (raw.pty === true) pty = 'on';
+  else if (raw.pty === false) pty = 'off';
+  else if (raw.pty === 'on' || raw.pty === 'off') pty = raw.pty;
+  return {
+    enabled: raw.enabled !== false,
+    maxOutputBytes: clampInt(raw.maxOutputBytes, 64_000, 16_000_000, DEFAULTS.runner.maxOutputBytes),
+    defaultTimeoutMs: clampInt(raw.defaultTimeoutMs, 1_000, 3_600_000, DEFAULTS.runner.defaultTimeoutMs),
+    maxTimeoutMs: DEFAULTS.runner.maxTimeoutMs,
+    signalGraceMs: clampInt(raw.signalGraceMs, 250, 60_000, DEFAULTS.runner.signalGraceMs),
+    maxSessions: clampInt(raw.maxSessions, 1, 32, DEFAULTS.runner.maxSessions),
+    pty,
+    dryRun: Boolean(raw.dryRun),
+    redact: raw.redact !== false,
+    sandbox: {
+      enabled: Boolean(sandbox.enabled),
+      maxMemoryMb: clampInt(sandbox.maxMemoryMb, 128, 65_536, DEFAULTS.runner.sandbox.maxMemoryMb),
+      maxProcesses: clampInt(sandbox.maxProcesses, 1, 4_096, DEFAULTS.runner.sandbox.maxProcesses),
+    },
+    profile: {
+      allow: normalizeStringList(profile.allow, 400),
+      deny: normalizeStringList(profile.deny, 400),
+    },
+    hosts: normalizeHostList(raw.hosts),
+  };
 }
 
 function newToken() {
@@ -130,6 +263,8 @@ export class Config {
       maxSessions: clampInt(merged.maxSessions, 1, 24, DEFAULTS.maxSessions),
       maxSessionMs: clampInt(merged.maxSessionMs, 60_000, 604_800_000, DEFAULTS.maxSessionMs),
       sessionIdleTimeoutMs: clampInt(merged.sessionIdleTimeoutMs, 0, 86_400_000, DEFAULTS.sessionIdleTimeoutMs),
+      network: normalizeNetwork(merged.network),
+      runner: normalizeRunner(merged.runner),
       theme: merged.theme === 'light' ? 'light' : 'dark',
     };
     this.save();
@@ -172,6 +307,11 @@ export class Config {
   get maxSessions() { return this.data.maxSessions; }
   get maxSessionMs() { return this.data.maxSessionMs; }
   get sessionIdleTimeoutMs() { return this.data.sessionIdleTimeoutMs; }
+  get network() { return this.data.network; }
+  get runner() { return this.data.runner; }
+  get runnerAuditPath() { return path.join(this.dir, 'runner-audit.jsonl'); }
+  get runnerSpillDir() { return path.join(this.dir, 'spill'); }
+  get runnerSessionDir() { return path.join(this.dir, 'sessions'); }
 
   get configPath() { return this.file; }
   get logDir() { return path.join(this.dir, 'logs'); }
@@ -213,6 +353,16 @@ export class Config {
       maxSessions: this.data.maxSessions,
       maxSessionMs: this.data.maxSessionMs,
       sessionIdleTimeoutMs: this.data.sessionIdleTimeoutMs,
+      network: {
+        ...this.data.network,
+        allowHosts: this.data.network.allowHosts.slice(),
+      },
+      runner: {
+        ...this.data.runner,
+        sandbox: { ...this.data.runner.sandbox },
+        profile: { allow: this.data.runner.profile.allow.slice(), deny: this.data.runner.profile.deny.slice() },
+        hosts: this.data.runner.hosts.map((host) => ({ ...host, tags: host.tags.slice() })),
+      },
       theme: this.data.theme,
     };
   }
@@ -265,6 +415,27 @@ export class Config {
     }
     if (patch.sessionIdleTimeoutMs !== undefined) {
       next.sessionIdleTimeoutMs = clampInt(patch.sessionIdleTimeoutMs, 0, 86_400_000, next.sessionIdleTimeoutMs);
+      changed = true;
+    }
+    if (patch.network !== undefined) {
+      if (!patch.network || typeof patch.network !== 'object' || Array.isArray(patch.network)) {
+        throw new Error('network must be an object');
+      }
+      next.network = normalizeNetwork({ ...next.network, ...patch.network });
+      changed = true;
+    }
+    if (patch.runner !== undefined) {
+      if (!patch.runner || typeof patch.runner !== 'object' || Array.isArray(patch.runner)) {
+        throw new Error('runner must be an object');
+      }
+      const raw = patch.runner;
+      next.runner = normalizeRunner({
+        ...next.runner,
+        ...raw,
+        sandbox: raw.sandbox === undefined ? next.runner.sandbox : { ...next.runner.sandbox, ...raw.sandbox },
+        profile: raw.profile === undefined ? next.runner.profile : { ...next.runner.profile, ...raw.profile },
+        hosts: raw.hosts === undefined ? next.runner.hosts : raw.hosts,
+      });
       changed = true;
     }
     if (patch.theme !== undefined) {

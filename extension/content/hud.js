@@ -232,6 +232,20 @@
     .agent-copy { flex: 1; min-width: 0; }
     .agent-title { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 620; color: var(--text); }
     .agent-hint { font-size: 10.5px; color: var(--muted); margin-top: 1px; }
+    .access-row { padding-top: 8px; padding-bottom: 8px; }
+    .access-row select {
+      flex: none;
+      max-width: 116px;
+      padding: 5px 7px;
+      border-radius: 8px;
+      border: 1px solid var(--line-strong);
+      background: var(--bg-2);
+      color: var(--text);
+      font: inherit;
+      font-size: 11px;
+    }
+    .access-row select:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+    .access-row.full { border-color: rgba(245, 196, 81, 0.34); background: rgba(245, 196, 81, 0.06); }
     .switch { position: relative; display: inline-flex; flex: none; }
     .switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
     .switch .track {
@@ -961,6 +975,18 @@
             </label>
           </div>
 
+          <div class="agent-row access-row" id="accessRow" hidden>
+            <div class="agent-copy">
+              <div class="agent-title">Access</div>
+              <div class="agent-hint" id="accessHint">Ask before every command.</div>
+            </div>
+            <select id="accessMode" aria-label="Access mode" aria-describedby="accessHint">
+              <option value="ask">Ask each</option>
+              <option value="read">Read-only</option>
+              <option value="full">Full access</option>
+            </select>
+          </div>
+
           <div class="teach-row" id="teachRow" hidden>
             <button class="btn small ghost" id="teachBtn" type="button">Teach AI the protocol</button>
             <span class="hint">Sends the Arbiter prompt into this chat.</span>
@@ -1029,6 +1055,9 @@
       agentChip: $("agentChip"),
       agentHint: $("agentHint"),
       agentToggle: $("agentToggle"),
+      accessRow: $("accessRow"),
+      accessMode: $("accessMode"),
+      accessHint: $("accessHint"),
       teachRow: $("teachRow"),
       teachBtn: $("teachBtn"),
       approvalsSection: $("approvalsSection"),
@@ -1243,6 +1272,10 @@
 
     ui.agentToggle.addEventListener("change", () => {
       callbacks.onToggleAgent?.(ui.agentToggle.checked);
+    });
+
+    ui.accessMode.addEventListener("change", () => {
+      callbacks.onAccessMode?.(ui.accessMode.value);
     });
 
     ui.teachBtn.addEventListener("click", () => callbacks.onTeach?.());
@@ -2008,7 +2041,21 @@
           ? "Commands from this conversation need your approval."
           : "Enable to let the AI request commands.";
         ui.teachRow.hidden = !state.agentMode;
+        ui.accessRow.hidden = !state.agentMode;
         renderSections();
+      },
+
+      setAccessMode(mode) {
+        const value = ["ask", "read", "full"].includes(mode) ? mode : "ask";
+        state.accessMode = value;
+        ui.accessMode.value = value;
+        ui.accessRow.classList.toggle("full", value === "full");
+        ui.accessHint.textContent =
+          value === "full"
+            ? "Runs commands without a card. Critical commands still stay blocked."
+            : value === "read"
+              ? "Only commands that cannot change your PC are allowed."
+              : "Ask before every command.";
       },
 
       setTeaching(busy) {

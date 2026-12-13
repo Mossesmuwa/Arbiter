@@ -176,6 +176,29 @@ Use a unique marker so the result cannot be confused with model text. Replace `<
   ```
   **PASS:** entries for `exec.requested`, `approval.resolved`, and `exec.finished` with the marker and a success status.
 
+### C7–C8. Chromium browser parity (Brave, guest)
+
+These use the unpacked `dist\chromium` build from [BROWSERS.md](BROWSERS.md), not Firefox, and stay signed out. Both are **PENDING** as of 2026-12-13: the selectors were confirmed live, but no human-driven round trip has been recorded. Do not mark them passed on selector evidence alone.
+
+- [ ] **C7. Venice AI live round-trip (Brave, guest) — PENDING 2026-12-13.**
+  Open `/chat/agent/<id>` on Venice AI with the HUD in Agent mode and ask for one tagged `arbiter` block.
+  **Done when:** the tagged block is detected, the approval card appears, the approved command returns real stdout, and a result card renders in the chat.
+
+- [ ] **C8. ChatGPT live round-trip (Brave, guest) — PENDING 2026-12-13.**
+  Open a new ChatGPT chat while logged out (the "saved chats" line is an upsell, not a gate) with the HUD in Agent mode and ask for one tagged `arbiter` block.
+  **Done when:** the tagged block is detected, the approval card appears, the approved command returns real stdout, and a result card renders in the chat.
+
+### C9–C12. Access modes, reload safety, and tagged tools
+
+These checks are **PENDING** as of 2026-12-13 and have not been run. They need a live chat page and a human at the keyboard. Keep `blockCritical` at its default and use harmless commands.
+
+| ID | Check | Status |
+| --- | --- | --- |
+| C9 | **Access modes.** With Agent mode on and **Ask each**, a tagged command shows a card. Switch to **Read-only** and request a command that writes (for example `New-Item`): denied with a clear message and no card. Switch to **Full access** and request a harmless command: it runs with no card, a critical-risk command is still blocked, emergency stop still stops work, and the audit log records each run. | PENDING 2026-12-13 |
+| C10 | **Reload no-replay.** Run one tagged block, reload the chat, re-enable Agent mode, and confirm the block does not run again. Reopen the same chat in a new tab and confirm the same. | PENDING 2026-12-13 |
+| C11 | **`http.fetch`.** Ask for a block that fetches a small JSON endpoint; approve it and confirm status, headers, and body appear in the chat. Request `http://127.0.0.1:17373/health` (or another private/loopback URL) and confirm it is rejected before any connection. | PENDING 2026-12-13 |
+| C12 | **`shell.background`.** Ask for `{"tool":"shell.background","command":"npm run dev","title":"Dev server"}`, approve it, and confirm the terminal appears in the HUD Terminals list and accepts read, write, and stop. | PENDING 2026-12-13 |
+
 ### D. Denial and cancel
 
 - [ ] **D1. Deny a command.**
@@ -328,6 +351,7 @@ Complete this table after the run:
 | Emergency stop | PASS / FAIL | |
 | File write / path guard | PASS / FAIL | |
 | MCP | PASS / FAIL | |
+| Access modes / reload safety / tagged tools | PENDING | C9–C12 not yet run |
 | Restart / autostart | PASS / FAIL | |
 | Uninstall | PASS / FAIL | |
 

@@ -13,12 +13,14 @@ const api = browser;
 const EXT_VERSION = api.runtime.getManifest().version;
 const HUD_PORT = "arbiter-hud";
 const UI_PORT = "arbiter-ui";
-const ALLOWED_RUNTIMES = new Set(["powershell", "pwsh", "cmd", "node", "python"]);
+const ALLOWED_RUNTIMES = new Set(["powershell", "pwsh", "cmd", "node", "python", "http"]);
+const ACCESS_MODES = new Set(["ask", "read", "full"]);
 const RUN_OUTPUT_CAP = 512 * 1024;
 const STATE_THROTTLE_MS = 120;
 const PING_EVERY_MS = 25000;
 const PONG_DEADLINE_MS = 70000;
 const OP_TIMEOUT_MS = 30000;
+const RESYNC_THROTTLE_MS = 30000;
 
 const DEFAULT_AGENT_PROMPT = [
   "You are working with Arbiter, a local execution bridge for this conversation.",
@@ -30,7 +32,7 @@ const DEFAULT_AGENT_PROMPT = [
   "```",
   "",
   "Rules:",
-  "- `runtime` must be one of: powershell, pwsh, cmd, node, python.",
+  "- `runtime` must be one of: powershell, pwsh, cmd, node, python, http.",
   "- One item per block. Up to 5 blocks per reply.",
   "- `cwd` and `reason` are optional. The reason is shown to the user during approval.",
   "- The user must approve each command before it runs. Never invent output.",
@@ -45,6 +47,12 @@ const DEFAULT_AGENT_PROMPT = [
   '{"action":"session.stop","sessionId":"term_...","reason":"done"}',
   "- session.start needs your approval, then returns a `sessionId` and keeps running. Reuse that id with session.write, session.read and session.stop.",
   "- Read-only actions need no approval: fs.search {path,query,regex,include,maxResults,contextLines}, fs.tree {path,depth}, fs.stat {path}, git.status {path}, system.processes {filter,limit}, system.ports.",
+  "",
+  "Harness features:",
+  "- Access modes: the user picks ask, read-only or full access in the HUD. In full access your commands run without a card; critical commands stay blocked.",
+  '- Background shell: {"tool":"shell.background","command":"npm run dev","runtime":"powershell","cwd":"C:\\\\project","title":"Dev server"} is the same as session.start and returns a `sessionId` to reuse.',
+  '- Network: {"tool":"http.fetch","url":"https://example.com/data.json","method":"GET","headers":{"Accept":"application/json"},"reason":"Fetch JSON"} (POST may add a `body` string).',
+  "- http.fetch returns the response status, selected headers and body as command output. Never invent output.",
 ].join("\n");
 
 const DEFAULT_SETTINGS = {
@@ -90,6 +98,7 @@ let notificationApprovals = new Set();
 let ports = new Set();
 let initPromise = null;
 let manualSocketClose = false;
+let lastListResyncAt = 0;
 const pendingOps = new Map();
 
 /* ------------------------------------------------------------------ */
@@ -203,6 +212,39 @@ function normalizeRuntime(runtime) {
   return ALLOWED_RUNTIMES.has(value) ? value : "powershell";
 }
 
+function normalizeAccess(access) {
+  const value = String(access || "ask").toLowerCase();
+  return ACCESS_MODES.has(value) ? value : "ask";
+}
+
+/*
+ * Validate the `fetch` descriptor forwarded for `runtime:"http"`. The service
+ * owns policy (URL allow-list, approval); the background only guarantees the
+ * shape it passes on: string url/method, an optional string map of headers and
+ * a string-or-null body.
+ */
+function normalizeFetch(fetch) {
+  if (!fetch || typeof fetch !== "object" || Array.isArray(fetch)) return null;
+  const url = typeof fetch.url === "string" ? fetch.url.trim().slice(0, 2048) : "";
+  if (!url) return null;
+  const method =
+    typeof fetch.method === "string" && fetch.method.trim()
+      ? fetch.method.trim().toUpperCase().slice(0, 16)
+      : "GET";
+  const normalized = { url, method, body: null };
+  if (fetch.headers && typeof fetch.headers === "object" && !Array.isArray(fetch.headers)) {
+    const headers = {};
+    for (const [name, value] of Object.entries(fetch.headers)) {
+      if (typeof value !== "string") continue;
+      if (Object.keys(headers).length >= 50) break;
+      headers[String(name).slice(0, 120)] = value.slice(0, 2000);
+    }
+    normalized.headers = headers;
+  }
+  if (typeof fetch.body === "string") normalized.body = fetch.body.slice(0, 65536);
+  return normalized;
+}
+
 function normalizeRisk(risk) {
   const source = risk && typeof risk === "object" ? risk : {};
   const level = ["low", "medium", "high", "critical"].includes(source.level) ? source.level : "medium";
@@ -246,6 +288,7 @@ function normalizeRun(raw) {
     requestId,
     command: cleanText(raw.command, 8000),
     runtime: normalizeRuntime(raw.runtime),
+    access: normalizeAccess(raw.access),
     cwd: cleanText(raw.cwd, 512),
     reason: cleanText(raw.reason, 400),
     source: raw.source && typeof raw.source === "object" ? raw.source : null,
@@ -304,6 +347,7 @@ function runSummary(run, includeOutput, outputLimit) {
     requestId: run.requestId,
     command: run.command,
     runtime: run.runtime,
+    access: run.access,
     cwd: run.cwd,
     reason: run.reason,
     source: run.source,
@@ -603,6 +647,7 @@ async function handlePortMessage(entry, message) {
     entry.conversationKey = cleanText(message.conversationKey, 500) || null;
     entry.registered = true;
     ensureConnection();
+    if (state.helloOk) requestListResync();
     sendState(entry.port);
     reply(entry.port, message, true, null);
     return;
@@ -614,7 +659,9 @@ async function handlePortMessage(entry, message) {
   if (message.type === "state.get") {
     await ensureReady();
     sendState(entry.port);
-    reply(entry.port, message, true, { connection: state.connection });
+    // Keep the legacy `connection` field, but also return the full state so
+    // diagnostics callers see approvals/runs without waiting for a push.
+    reply(entry.port, message, true, { ...buildState(), connection: state.connection });
     return;
   }
   // Chat-page ports must announce which adapter they are on before they can
@@ -623,8 +670,14 @@ async function handlePortMessage(entry, message) {
     reply(entry.port, message, false, null, "Port is not registered to a supported site.");
     return;
   }
-  const result = await handleAction(message, { kind: entry.name, entry });
-  reply(entry.port, message, result.ok, result.data, result.error);
+  try {
+    const result = await handleAction(message, { kind: entry.name, entry });
+    reply(entry.port, message, result.ok, result.data, result.error);
+  } catch (error) {
+    // Never leave the caller waiting for its own request timeout.
+    console.error("Arbiter action failed", error);
+    reply(entry.port, message, false, null, "Internal extension error.");
+  }
 }
 
 function reply(port, message, ok, data, error) {
@@ -750,6 +803,7 @@ async function init() {
         return;
       }
       sendFrame({ type: "ping", nonce: randomId("p") });
+      requestListResync();
     }
   });
 
@@ -838,6 +892,21 @@ function sendFrame(payload) {
   } catch {
     return false;
   }
+}
+
+/*
+ * Re-request the approval and run lists from the service. Called on HUD
+ * `register` and from the keepalive alarm, throttled so reconnecting ports and
+ * alarm ticks cannot flood the socket.
+ */
+function requestListResync(force) {
+  if (!state.helloOk) return false;
+  const at = now();
+  if (!force && at - lastListResyncAt < RESYNC_THROTTLE_MS) return false;
+  if (!sendFrame({ type: "approvals.list" })) return false;
+  sendFrame({ type: "runs.list" });
+  lastListResyncAt = at;
+  return true;
 }
 
 function setConnection(connection, error) {
@@ -1149,8 +1218,7 @@ function onHelloOk(frame) {
   startPing();
   broadcastState(true);
   // Ask for the full lists as a belt-and-braces sync on every (re)connect.
-  sendFrame({ type: "approvals.list" });
-  sendFrame({ type: "runs.list" });
+  requestListResync(true);
   sendFrame({ type: "history.list", limit: 30 });
 }
 
@@ -1199,8 +1267,13 @@ function syncRunning(list) {
 }
 
 function onExecQueued(frame) {
-  const run = state.runs.get(frame.requestId);
-  if (!run) return;
+  let run = state.runs.get(frame.requestId);
+  if (!run) {
+    // Runs submitted by MCP/control-panel callers, or lost across a background
+    // restart, are unknown here. Adopt them from the frame instead of dropping.
+    run = addRun({ ...frame, status: frame.status || "queued" });
+    if (!run) return;
+  }
   run.approvalId = frame.approvalId || null;
   run.status = frame.status === "pending_approval" ? "awaiting_approval" : frame.status || "queued";
   broadcast({ type: "run.updated", run: runSummary(run, true, 4000) }, [HUD_PORT, UI_PORT]);
@@ -1479,7 +1552,7 @@ function handleExecRequest(message, senderInfo) {
 
   const runtime = String(request.runtime || "powershell").toLowerCase();
   if (!ALLOWED_RUNTIMES.has(runtime)) {
-    return { ok: false, error: `Unsupported runtime "${runtime}". Use powershell, pwsh, cmd, node, or python.` };
+    return { ok: false, error: `Unsupported runtime "${runtime}". Use powershell, pwsh, cmd, node, python, or http.` };
   }
   if (!socket || socket.readyState !== WebSocket.OPEN || !state.helloOk) {
     return { ok: false, error: "Not connected to the Arbiter service." };
@@ -1493,6 +1566,7 @@ function handleExecRequest(message, senderInfo) {
     requestId,
     command,
     runtime,
+    access: normalizeAccess(request.access),
     cwd: cleanText(request.cwd, 512),
     reason: cleanText(request.reason, 400),
     source: request.source && typeof request.source === "object" ? request.source : null,
@@ -1508,6 +1582,9 @@ function handleExecRequest(message, senderInfo) {
     cwd: run.cwd || undefined,
     timeoutMs: clampInt(request.timeoutMs, 1000, 1800000, undefined),
     reason: run.reason || undefined,
+    access: run.access,
+    tool: cleanText(request.tool, 60) || undefined,
+    fetch: normalizeFetch(request.fetch) || undefined,
     source: run.source || {
       site: senderInfo && senderInfo.entry && senderInfo.entry.site ? senderInfo.entry.site : undefined,
       conversationId: senderInfo && senderInfo.entry ? senderInfo.entry.conversationKey : undefined,
@@ -1561,7 +1638,7 @@ function startSession(payload, senderInfo) {
 
   const runtime = String(payload.runtime || "powershell").toLowerCase();
   if (!ALLOWED_RUNTIMES.has(runtime)) {
-    return { ok: false, error: `Unsupported runtime "${runtime}". Use powershell, pwsh, cmd, node, or python.` };
+    return { ok: false, error: `Unsupported runtime "${runtime}". Use powershell, pwsh, cmd, node, python, or http.` };
   }
   if (!socket || socket.readyState !== WebSocket.OPEN || !state.helloOk) {
     return { ok: false, error: "Not connected to the Arbiter service." };
@@ -1589,6 +1666,7 @@ function startSession(payload, senderInfo) {
     cwd: cwd || undefined,
     title,
     reason: reason || undefined,
+    access: normalizeAccess(payload.access),
     source,
   });
   if (!ok) return { ok: false, error: "Could not send the request to the service." };

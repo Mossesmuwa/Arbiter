@@ -296,7 +296,7 @@ export class LinuxAdapter extends PlatformAdapter {
   }
 
   get capabilities() {
-    const list = ['files', 'mcp'];
+    const list = ['http', 'files', 'mcp'];
     if (this.tools.notify) list.push('notifications');
     if (this.startupMode) list.push('startup');
     const runtimes = [];

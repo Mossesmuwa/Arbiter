@@ -5,10 +5,10 @@ A focused first-run guide for Arbiter 0.1.0 on Windows 10/11. For the full featu
 ## What you need
 
 - Windows 10 or Windows 11.
-- Firefox 115 or newer.
+- Firefox 115 or newer, or Brave/Chromium. The Chromium build is separate; see [BROWSERS.md](BROWSERS.md).
 - Node.js 20.11 or newer (the installer payload includes what it needs; a checkout needs `node` on `PATH`).
 - PowerShell 5.1 (built into Windows). Optional: PowerShell 7 (`pwsh`), Python, Git.
-- An AI chat account that works in Firefox. Abliterator.ai is the primary target; ChatGPT, Claude, Gemini, Grok, Perplexity, Copilot, DeepSeek, Mistral/Le Chat, and Poe work through site adapters or generic heuristics.
+- No AI chat account is required for guest-capable sites; ChatGPT and Venice AI were verified signed out. An account is only needed for saved chats/history and account-only features. Abliterator.ai is the primary target; other sites use adapters or generic heuristics.
 
 ## 1. Install Arbiter
 
@@ -84,6 +84,21 @@ The extension popup should show a connected state. The control panel should list
    - **Source** — the chat site.
 7. Click **Approve**.
 8. Watch stdout/stderr stream into the result card. The extension sends the real output back to the chat.
+
+### Modes
+
+With Agent mode on, the HUD's **Access** selector controls how much the AI can do without a click:
+
+- **Ask each** (default) — every command needs an approval card.
+- **Read-only** — only commands the risk engine marks low-risk and read-only run; anything that can change your PC is denied with a clear message and no card.
+- **Full access** — commands run without a card. Critical-risk commands are still blocked, emergency stop still works, and every run is audited.
+
+The mode is per tab and resets to Ask each when you reload.
+
+Tagged blocks can also use two tools without a shell:
+
+- `{"tool":"http.fetch","url":"https://example.com/data.json","reason":"Fetch JSON"}` fetches a URL through the local service. Approval still applies in Ask mode; private and loopback addresses are rejected.
+- `{"tool":"shell.background","command":"npm run dev","title":"Dev server"}` starts a persistent terminal that you can read, write to, or stop from the HUD Terminals list.
 
 If the request is outside your allowed roots, Arbiter rejects it before approval. Add the folder as a project/root in **Settings** or **Files** first.
 

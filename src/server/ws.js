@@ -32,7 +32,7 @@ function originAllowed(origin) {
   return false;
 }
 
-export function createWsServer({ server, config, engine, files, system, adapter, audit, logger, getPort }) {
+export function createWsServer({ server, config, engine, files, system, adapter, audit, logger, getPort, runner = null }) {
   const wss = new WebSocketServer({
     noServer: true,
     maxPayload: MAX_MESSAGE_BYTES,
@@ -56,6 +56,15 @@ export function createWsServer({ server, config, engine, files, system, adapter,
       return;
     }
     if (pathname !== '/ws') {
+      if (runner && typeof runner.handleUpgrade === 'function') {
+        try {
+          if (runner.handleUpgrade(req, socket, head)) return;
+        } catch (error) {
+          logger?.warn('runner upgrade failed', error);
+          socket.destroy();
+          return;
+        }
+      }
       socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;

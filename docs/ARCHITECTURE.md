@@ -195,7 +195,9 @@ command non-empty/len?  → deny("invalid")
 cwd resolves inside?    → deny("invalid")
 risk = analyzeCommand()
 critical and blockCritical? → deny("blocked-critical")
+access "read" and not (risk low and readOnly)? → deny (no card)
 session approval hash?  → auto-approve (by: session)
+access "full"?          → run without a card (still audited)
 autoApproveReadOnly and risk low+readOnly? → auto-approve (by: policy)
 otherwise               → create approval, wait for human
 approve                 → spawn, stream, finish
@@ -233,6 +235,24 @@ Spawn options set `windowsHide` on Windows, remove `ARBITER_TOKEN` and `ARBITER_
 - Timeouts are per run and start when the child emits `spawn`. The platform adapter kills the tree with `taskkill /PID <pid> /T /F`, with a `SIGKILL` fallback.
 - Timeout and cancel are intentionally different: `timedOut` and `cancelled` are separate flags.
 
+### Network access
+
+Commands run with the signed-in user's OS permissions, including that account's network access. Arbiter does not sandbox the child process or proxy its network egress, so an approved command can reach any host the user can reach, and its output streams back like any other run. A model can therefore request a command that fetches a URL and read the response in the chat, either from the result card or from an auto-sent follow-up.
+
+The normal controls still apply: the request requires approval unless it matches read-only auto-approval, the risk engine classifies it first, a denied request never spawns a process, and the run is audited. Emergency stop kills active runs, but it cannot recall data a command has already printed. Review network commands like any other outbound action; see [SECURITY.md](SECURITY.md).
+
+The tagged-block tool `http.fetch` is the narrow, first-class alternative to a download command. It is executed by the local service, not a shell:
+
+```json
+{"tool":"http.fetch","url":"https://example.com/data.json","method":"GET","headers":{"Accept":"application/json"},"reason":"Fetch JSON"}
+```
+
+- `GET` and `POST` only; a `body` is allowed with `POST` only, and the URL must be `http` or `https`.
+- Response capped at 512 KB, 20-second timeout, and at most 3 redirects.
+- Requires approval in Ask mode. Denied requests never connect.
+- Private, loopback, link-local, CGNAT, and cloud-metadata addresses are rejected before connecting. The optional `network.allowHosts` config allowlist restricts requests to explicit hosts.
+- The result carries the HTTP status, selected headers, and body, and flows back into the chat like command output.
+
 ## Approval lifecycle
 
 Approvals are in-memory. They do not survive a service restart.
@@ -263,6 +283,18 @@ The only automatic approval path the user can enable is `autoApproveReadOnly`. I
 
 The risk engine classifies a command as read-only only when every pipeline/segment matches a known read-only pattern and there are no write/network/secret tags. When in doubt, it asks.
 
+### Access modes
+
+With Agent mode on, the HUD exposes an **Access** selector for the current browser tab. The mode is sent with each request as `access` and only affects how that tab's requests are approved; it does not change service config.
+
+| Mode | Value | Behavior |
+| --- | --- | --- |
+| **Ask each** | `ask` (default) | Every command needs an approval card. |
+| **Read-only** | `read` | Only commands the risk engine classifies as low-risk and read-only run. Anything that can change the PC is denied with a clear message and **no** card. |
+| **Full access** | `full` | Commands run without an approval card. Critical-risk commands are still blocked by `blockCritical`, and emergency stop still stops running work and denies new work. |
+
+Read-only applies the same `low` + `readOnly` test as `autoApproveReadOnly`, but does not require that setting and does not extend to `cmd`, Node, Python, or file/system mutations. Full access is still risk-classified first, so a critical command never reaches the spawn path, and audit logging still records every run (`exec.requested`, `exec.auto_approved`/`exec.finished`). The mode is per tab and resets to Ask each on reload; MCP and control-panel callers do not send an access mode and keep the normal approval policy.
+
 ## Emergency stop
 
 Emergency stop is global and synchronous from the client's perspective:
@@ -287,6 +319,7 @@ The control panel binds `Ctrl+Shift+E` to engage emergency stop. The extension H
 `SessionManager` is deliberately simpler than a full ConPTY: stdin, stdout, stderr, a process tree, and timers. That is enough for dev servers, REPLs, watchers, and multi-step flows while keeping Arbiter dependency-free.
 
 - A session starts through `session.start` and **always** requires approval (`kind: "session"`), even if an identical one-shot command would be auto-approved. Starting a long-lived process is treated as a higher-risk action.
+- `shell.background` is the tagged-block alias for `session.start`: `{"tool":"shell.background","command":"npm run dev","title":"Dev server"}` starts the terminal and returns a `sessionId` for `session.write`, `session.read`, and `session.stop`. It appears in the HUD/panel Terminals list like any other session.
 - At most 6 live sessions (`maxSessions`); the default maximum lifetime is 24 hours (`maxSessionMs`), after which the service stops the session with reason `policy`.
 - Optional idle timeout (`sessionIdleTimeoutMs`, default 0 = disabled).
 - `session.write` sends stdin with an optional newline. Writes are capped at 64 KB. `echo: false` hides the input from the event stream (used for the prompt setup and sensitive input).
@@ -412,7 +445,7 @@ The add-on targets Firefox 115+ with MV3 `background.scripts` (not a service wor
 
 - owns one WebSocket to the service and reconnects with backoff;
 - authenticates with role `extension`, the stored token, and a stable client id;
-- keeps the last-known server info, capabilities, config, emergency state, approvals, runs, recent results, and per-conversation agent mode;
+- keeps the last-known server info, capabilities, config, emergency state, approvals, runs, recent results, and per-tab agent mode;
 - fans state to `arbiter-hud` ports (chat pages) and `arbiter-ui` ports (popup/options);
 - pings every 25 seconds and treats a 70-second silence as a dead connection;
 - uses a 30-second alarm and long-lived HUD ports to keep the event page alive;
@@ -422,21 +455,23 @@ The add-on targets Firefox 115+ with MV3 `background.scripts` (not a service wor
 
 `extension/content/adapters.js`, `hud.js`, and `content.js` run on chat pages (excluding localhost). The orchestrator:
 
-1. Detects the site adapter by hostname. Abliterator.ai, ChatGPT, Claude, Grok, and Perplexity have specific hints; every other site falls back to generic composer/send/container heuristics. Gemini, Copilot, DeepSeek, Mistral/Le Chat, and Poe are expected to work through those heuristics, not dedicated selectors.
-2. Mounts a HUD with connection status, agent-mode toggle, emergency stop, and links to the control panel/options.
-3. Observes the DOM for fenced blocks tagged `arbiter`. It ignores plain PowerShell fences and other code fences.
-4. Waits for a block to be stable (about 1.1 seconds) and for streaming to settle (up to 12 seconds of grace) before parsing.
-5. Parses one JSON object per block. Allowed runtimes are `powershell`, `pwsh`, `cmd`, `node`, `python`; invalid blocks are ignored with a toast.
-6. Enables agent mode per conversation and performs a **baseline scan** first, so enabling agent mode does not replay old commands already in the conversation.
+1. Detects the site adapter by hostname. Abliterator.ai, ChatGPT, Claude, Grok, Perplexity, and Venice AI have specific hints; ChatGPT and Venice AI guest chat are confirmed without an account. DeepSeek, Mistral/Le Chat, and Copilot keep selector hints, but their live pages could not be inspected; every other site, including Gemini and Poe, falls back to the generic composer/send/container heuristics.
+2. Mounts a HUD with connection status, agent-mode toggle, an access-mode selector (only while Agent mode is on), emergency stop, and links to the control panel/options.
+3. Observes the DOM for fenced blocks tagged `arbiter`. It ignores plain PowerShell fences and other code fences. Collection always scans the document; the adapter container is only a hint for resolving which message a block belongs to, since some sites render empty duplicate scrollers.
+4. Waits for a block to be stable (about 450 ms) and for streaming to settle (2.5 seconds of grace) before parsing. DOM mutations debounce scans at 200 ms, and a periodic scan runs every second.
+5. Parses one JSON object per block. Allowed runtimes are `powershell`, `pwsh`, `cmd`, `node`, `python`; invalid blocks are ignored with a toast. Tool items (`http.fetch`, `shell.background`) are recognized ahead of command and action items.
+6. Enables agent mode per browser tab and performs a **baseline scan** first, so enabling agent mode does not replay old commands already in the conversation. Sites such as Venice AI and ChatGPT mint a conversation id only after the first message, so scoping to the URL would switch agent mode off mid-conversation.
 7. Queues at most 5 commands per assistant message and runs them sequentially, waiting for each terminal result.
 8. Renders a result card with live stdout/stderr, exit code, duration, truncation, and cancel/send controls.
 9. Optionally sends the real result back to the chat as a follow-up message. Automatic sends are throttled (8 per 10-minute window); manual **Send result to chat** is always available.
+
+**Reload safety.** A tagged block that reaches the queue is written to extension storage (`browser.storage.local`, key `arbiter.executedBlocks`) under a key built from the adapter id, the conversation key, and a hash of the block text. The scan skips any block whose key is stored, so reloading the chat, reopening it in another tab, or re-enabling Agent mode never replays a block that already produced a run. The baseline scan covers the live document; the persisted keys cover reloads. The map is capped at 2,000 entries, oldest first, and storage failures (for example private windows) degrade to the in-memory set.
 
 The content script never sees the pairing token. Pairing is handled by `content/pair.js` on localhost pages, which verifies `event.source === window`, the same origin, the expected message shape, and that the port matches the panel's origin. It then forwards the token to the background page over `browser.runtime.sendMessage`.
 
 ### Teaching the model
 
-The extension ships an agent prompt template and can insert it into the composer (**Teach**). The prompt tells the model to use `arbiter` fences, one JSON command per block, at most 5 blocks per reply, to never invent output, and to continue from `[ARBITER RESULT ...]` follow-ups. The prompt is editable in the extension options.
+The extension ships an agent prompt template and can insert it into the composer (**Teach**). The prompt tells the model to use `arbiter` fences, one JSON command per block, at most 5 blocks per reply, to never invent output, and to continue from `[ARBITER RESULT ...]` follow-ups. It also describes the access modes and the `http.fetch` and `shell.background` tools. The prompt is editable in the extension options.
 
 ### Site adapters
 

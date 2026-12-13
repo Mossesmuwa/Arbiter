@@ -18,12 +18,16 @@ Arbiter connects AI chat to a local Node.js service so an AI can propose PowerSh
 - Per-command timeouts (1 second to 30 minutes; default 2 minutes) and process-tree cancellation.
 - Global emergency stop that kills all runs and terminals, denies queued approvals, and blocks new work until reset.
 - Session approvals that remember an exact command or file action for the originating chat conversation, including its working directory, for up to 12 hours.
+- HUD access modes per browser tab: **Ask each** (default, every command needs a card), **Read-only** (only low-risk read-only commands run; anything that can change the PC is denied without a card), and **Full access** (no card, but critical commands stay blocked and every run is audited). The mode resets to Ask each on reload.
+- `http.fetch` tagged-block tool: GET/POST URL fetches from the local service with approval in Ask mode, only GET/POST, request bodies on POST only, a 512 KB response cap, 20-second timeout, at most 3 redirects, and http/https only.
+- `shell.background` tagged-block tool: starts a persistent terminal (same as `session.start`) and returns a `sessionId` for read, write, and stop; it appears in the HUD Terminals list.
 - Notification toasts for new approvals and long-running command completion (best effort).
 
 **Safety**
 
 - Approval-gated execution by default; the first decision wins, and timeouts deny.
 - Optional read-only auto-approval for low-risk commands classified as read-only; off by default, never applied to `cmd`, Node, or Python.
+- Reload-safe execution: tagged blocks that already produced a run are persisted in extension storage and never replayed when a chat is reloaded or reopened, even if Agent mode is re-enabled.
 - Critical-risk command block by default, covering disk, boot, shadow-copy/backup, credential, firewall, encoded (`-EncodedCommand`/base64) and inline-code (`node -e`, `python -c`, `powershell -Command`) execution, and mass-delete patterns.
 - Path sandbox for file tools and command working directories using canonical paths, symlink resolution, allowed roots, and projects.
 - Refusal to delete an allowed root, even with approval.
@@ -50,6 +54,19 @@ Arbiter connects AI chat to a local Node.js service so an AI can propose PowerSh
 - Persistent terminal sessions (up to 6) for dev servers, REPLs, and watchers, with output streaming, stdin writes, stop/restart, a 24-hour lifetime cap, and optional idle timeout.
 - Approval required to start a persistent session; emergency stop terminates all sessions.
 
+**Harness runner**
+
+- Additive op-based runner protocol at `ws://127.0.0.1:17373/runner` (same pairing token), with ULID request correlation, a `hello` capability handshake, and a stable error taxonomy. The extension protocol on `/ws` is unchanged.
+- First-class sessions with lifecycle (`ready`/`busy`/`detached`/`resumed`/`closed`), persisted cwd/env, snapshot/restore, reset, graceful kill, per-session temp dirs, stdin channel, and signal escalation (TERM, grace, KILL). PTY support is reported honestly and is unavailable without the optional native module.
+- `exec` in `sync`, `async`, or `script` mode with streamed `stdout`/`stderr` frames (`seq`/`offset`/`credit`), timeouts, cancellation, idempotency keys, dry-run, and an explicit termination reason (`exited`, `signaled`, `timeout`, `spawn_failed`, `denied`, `canceled`).
+- Structured output fidelity: UTF-8 pinned, byte-accurate truncation with spill files, ranged `read`, and binary base64 encoding.
+- Resumable `put`/`get` transfers with chunked frames, SHA-256 verification, atomic rename, and directory manifests with include/exclude filters.
+- Append-only, hash-chained runner audit log with replay and tamper verification; bounded per-op latency/error metrics and a health probe.
+- Policy profiles (allow/deny, regex or substring), read-only exec access, critical-command blocking, secret redaction, provenance marking, and per-exec dry-run reports.
+- Host registry with `local` and `ssh` adapters, tag/name selectors, bounded fan-out, and per-host success or failure. `winrm`/`serial` require a `proxyCommand`.
+- Truthful privilege reporting (Windows integrity/user SID, Linux root/sudo) and honest sandbox capability reporting; no claim of enforcement that is not present.
+- `npm run runner` CLI for `hello`, `exec`, sessions, reads, transfers, audit replay, metrics, and host listing. Wire schema: [docs/RUNNER-PROTOCOL.md](docs/RUNNER-PROTOCOL.md).
+
 **Packaging and operations**
 
 - Per-user installer (`dist/ArbiterSetup-0.1.0.exe`) with no administrator requirement, install to `%LOCALAPPDATA%\Programs\Arbiter`, Start Menu shortcut, optional run-at-login, and uninstaller.
@@ -63,6 +80,19 @@ Arbiter connects AI chat to a local Node.js service so an AI can propose PowerSh
 - Audit log at `%USERPROFILE%\.arbiter\audit.jsonl`, append-only JSONL with rotation at 10 MB.
 - CLI flags for port, data directory, background mode, notifications, opening the panel, printing the token, version, and help.
 - Unit tests, a Windows end-to-end integration test using real PowerShell, and a standalone acceptance runner.
+
+### Security
+
+- `http.fetch` rejects private, loopback, link-local, CGNAT, and cloud-metadata addresses before connecting; an optional `network.allowHosts` allowlist restricts requests to explicit hosts. Responses are capped at 512 KB, with a 20-second timeout and at most 3 redirects.
+- Full access mode never bypasses the critical-risk block (`blockCritical`) or emergency stop, and denied `http.fetch` requests never open a connection.
+- The runner endpoint authenticates with the same pairing token before any op, applies policy profiles and critical blocking, records every execution in a hash-chained audit log, and never claims sandbox enforcement it cannot provide.
+
+### Fixed
+
+- Tagged-block detection now finds language labels that renderers place outside `<pre>` (Venice AI) and falls back to the document when an adapter's message container is stale, so a chat reply can no longer be silently ignored.
+- Agent mode now follows the browser tab instead of the exact conversation URL. Sites that mint a conversation id only after the first message (Venice AI, ChatGPT) no longer switch it off silently mid-conversation.
+- Tagged-block collection always scans the document and uses the adapter container only to resolve messages, so an empty duplicate scroller can no longer hide every reply.
+- Detection latency: tagged fences are processed within about a second instead of waiting on multi-second scan and streaming gates; temporarily incomplete blocks are retried rather than blacklisted.
 
 ### Known limitations
 

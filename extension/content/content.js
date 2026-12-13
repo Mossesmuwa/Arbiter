@@ -24,7 +24,7 @@
   globalThis.__arbiterContentLoaded = true;
 
   const adapter = ArbiterAdapters.detect(location);
-  const ALLOWED_RUNTIMES = new Set(["powershell", "pwsh", "cmd", "node", "python"]);
+  const ALLOWED_RUNTIMES = new Set(["powershell", "pwsh", "cmd", "node", "python", "http"]);
   const READ_ONLY_ACTIONS = new Set([
     "fs.search",
     "fs.tree",
@@ -34,8 +34,15 @@
     "system.ports",
   ]);
   const MAX_COMMANDS = 5;
-  const STABLE_MS = 1100;
-  const STREAMING_GRACE_MS = 12000;
+  // Detection latency knobs. A tagged fence is normally complete in the DOM as
+  // soon as it stops changing, so waiting seconds before showing the approval
+  // card only makes the bridge feel laggy. Two consecutive stable scans are
+  // still required; the streaming grace is only a ceiling for sites that keep a
+  // stop control visible after the reply has finished.
+  const STABLE_MS = 450;
+  const STREAMING_GRACE_MS = 2500;
+  const SCAN_DEBOUNCE_MS = 200;
+  const PERIODIC_SCAN_MS = 1000;
   const IDLE_TIMEOUT_MS = 45000;
   const MAX_LOCAL_OUTPUT = 400 * 1024;
   const AUTO_SEND_WINDOW_MS = 10 * 60 * 1000;
@@ -43,6 +50,17 @@
 
   let conversationId = adapter.getConversationId();
   let conversationKey = adapter.id + "::" + conversationId;
+
+  // Agent mode follows the browser tab, not the exact conversation URL. Sites
+  // like Venice AI and ChatGPT mint a conversation id only after the first
+  // message, so a per-id flag would switch itself off mid-conversation (and the
+  // auto-teach message triggers exactly that navigation). This lives in memory
+  // only: document storage is writable by the chat page itself, and a page must
+  // never be able to turn execution on.
+  let tabAgentMode = false;
+  // Whether agent mode has ever been established in *this* document. Used to
+  // keep an unrelated state broadcast from baselining a reply that just arrived.
+  let modeEverSet = false;
 
   let port = null;
   let portRetryTimer = null;
@@ -62,6 +80,20 @@
   };
   let agentModes = Object.create(null);
   let agentMode = false;
+  // How much the AI may do without a click. "ask" is the default; the HUD can
+  // switch the current tab to "read" (read-only commands only) or "full" (run
+  // without a card, except critical commands, which policy still blocks).
+  let accessMode = "ask";
+
+  // Blocks that already produced a run are remembered across reloads. Without
+  // this, reopening a chat re-scans its history and replays every old command.
+  const EXECUTED_STORAGE_KEY = "arbiter.executedBlocks";
+  const ACCESS_STORAGE_KEY = "arbiter.accessMode." + adapter.id;
+  const AGENT_STORAGE_KEY = "arbiter.agentMode." + adapter.id;
+  const EXECUTED_LIMIT = 2000;
+  const executedBlocks = new Map();
+  let executedReady = false;
+  let executedSaveTimer = null;
   let teaching = false;
   let emergency = { engaged: false, since: null, reason: null };
 
@@ -76,6 +108,7 @@
   const contexts = new Map();
   const seenBlocks = new Set();
   const invalidBlocks = new Set();
+  const invalidToasts = new Set();
   const candidates = new Map();
   const resultCards = new Map();
   const recentAutoSends = new Map();
@@ -99,6 +132,74 @@
       hash = Math.imul(hash, 0x01000193);
     }
     return (hash >>> 0).toString(36) + "-" + text.length.toString(36);
+  }
+
+  function executedKey(text) {
+    return adapter.id + "::" + conversationKey + "::" + hashText(String(text || ""));
+  }
+
+  function loadExecutedBlocks() {
+    let stored;
+    try {
+      stored = browser.storage.local.get([EXECUTED_STORAGE_KEY, ACCESS_STORAGE_KEY, AGENT_STORAGE_KEY]);
+    } catch {
+      executedReady = true;
+      return;
+    }
+    Promise.resolve(stored)
+      .then((value) => {
+        const raw = value && value[EXECUTED_STORAGE_KEY];
+        if (raw && typeof raw === "object") {
+          for (const [key, at] of Object.entries(raw)) {
+            if (typeof key === "string" && key) executedBlocks.set(key, Number(at) || 0);
+          }
+        }
+        const mode = value && value[ACCESS_STORAGE_KEY];
+        if (mode === "read" || mode === "full" || mode === "ask") {
+          accessMode = mode;
+          if (hud) hud.setAccessMode(mode);
+        }
+        if (value && value[AGENT_STORAGE_KEY] === true) {
+          // The user already turned agent mode on for this site. Restore it, but
+          // baseline first so an old reply can never execute on reload.
+          executedReady = true;
+          baselineScan();
+          setAgentModeState(true);
+          writeTabAgentMode(true);
+        }
+      })
+      .catch(() => {
+        /* storage can be unavailable in private windows */
+      })
+      .finally(() => {
+        executedReady = true;
+        scheduleScan(0);
+      });
+  }
+
+  function saveExecutedSoon() {
+    if (executedSaveTimer) return;
+    executedSaveTimer = setTimeout(() => {
+      executedSaveTimer = null;
+      try {
+        void browser.storage.local.set({
+          [EXECUTED_STORAGE_KEY]: Object.fromEntries(executedBlocks),
+        });
+      } catch {
+        /* best effort */
+      }
+    }, 250);
+  }
+
+  function rememberExecuted(text) {
+    const key = executedKey(text);
+    if (!key) return;
+    executedBlocks.set(key, Date.now());
+    if (executedBlocks.size > EXECUTED_LIMIT) {
+      const oldest = [...executedBlocks.entries()].sort((a, b) => a[1] - b[1]);
+      for (let i = 0; i < oldest.length - EXECUTED_LIMIT; i += 1) executedBlocks.delete(oldest[i][0]);
+    }
+    saveExecutedSoon();
   }
 
   function clip(value, max) {
@@ -146,6 +247,7 @@
         onOpenControl: () => openControl(),
         onOpenOptions: () => openOptions(),
         onToggleAgent: (enabled) => setAgentMode(enabled),
+        onAccessMode: (mode) => setAccessMode(mode),
         onTeach: () => teachAgent(false),
       },
     });
@@ -153,6 +255,7 @@
     hud.setConnection({ connection: "connecting", port: servicePort });
     hud.setEmergency(emergency);
     hud.setAgentMode(false);
+    hud.setAccessMode(accessMode);
   } catch (error) {
     console.error("Arbiter: could not mount HUD", error);
     hud = null;
@@ -310,20 +413,66 @@
         }
         hud.setRuns(state.runs);
       }
-      const desired = Boolean(agentModes[conversationKey] && agentModes[conversationKey].enabled);
-      if (desired !== agentMode) {
-        if (desired) baselineScan();
-        setAgentModeState(desired);
-        if (!desired) haltAll("agent-off");
-      }
+    }
+
+    // Agent mode must reconcile even if the HUD failed to mount; otherwise a
+    // broken panel could silently freeze execution state for the whole tab.
+    const desired = Boolean(
+      (agentModes[conversationKey] && agentModes[conversationKey].enabled) || readTabAgentMode(),
+    );
+    if (desired !== agentMode) {
+      // Only baseline when this document has not yet established agent mode.
+      // A state broadcast can flip `desired` long after the page loaded, and a
+      // baseline then would silently mark a reply that just appeared as history.
+      // User-initiated enables still baseline from setAgentMode().
+      if (desired && !modeEverSet) baselineScan();
+      setAgentModeState(desired);
+      if (desired) writeTabAgentMode(true);
+      if (!desired) haltAll("agent-off");
     }
 
     if (emergency.engaged) haltAll("emergency-stop");
   }
 
+  function readTabAgentMode() {
+    return tabAgentMode;
+  }
+
+  function writeTabAgentMode(enabled) {
+    tabAgentMode = Boolean(enabled);
+  }
+
   function setAgentModeState(enabled) {
     agentMode = Boolean(enabled);
+    if (agentMode) modeEverSet = true;
     if (hud) hud.setAgentMode(agentMode);
+  }
+
+  function saveAgentModePreference(enabled) {
+    try {
+      void browser.storage.local.set({ [AGENT_STORAGE_KEY]: Boolean(enabled) });
+    } catch {
+      /* storage can be unavailable in private windows */
+    }
+  }
+
+  function setAccessMode(mode) {
+    const next = mode === "read" || mode === "full" ? mode : "ask";
+    if (next === accessMode) return;
+    accessMode = next;
+    try {
+      void browser.storage.local.set({ [ACCESS_STORAGE_KEY]: next });
+    } catch {
+      /* storage can be unavailable in private windows */
+    }
+    if (hud) {
+      hud.setAccessMode(next);
+      if (next === "full") {
+        hud.toast("Full access: commands run without a card. Critical commands stay blocked.", "warn");
+      } else if (next === "read") {
+        hud.toast("Read-only: commands that can change your PC are denied.", "info");
+      }
+    }
   }
 
   function onRunUpdated(run) {
@@ -703,6 +852,50 @@
     return value;
   }
 
+  function blockHeaderLabel(blockEl) {
+    // Renderers disagree about where the language label lives. Some (e.g.
+    // Venice AI) keep it in a `code-block-header` div that is a sibling of the
+    // <pre> wrapper, two levels above the <pre> itself. Walk up a few wrappers,
+    // stopping as soon as an ancestor also holds another block, so a shared
+    // message container can never lend a sibling's label to this block.
+    let node = blockEl;
+    for (let depth = 0; depth < 4 && node && node.parentElement; depth += 1) {
+      node = node.parentElement;
+      if (node.querySelectorAll("pre").length > 1) break;
+      // Check the exact leaf label first. Renderers commonly put the language
+      // in its own span next to a copy button; a header's collapsed text can
+      // concatenate into "arbiterCopy code", where a word-boundary test fails
+      // because "r" and "C" are both word characters.
+      for (const leaf of node.querySelectorAll("span, div, code")) {
+        if (leaf.children.length || leaf.contains(blockEl) || blockEl.contains(leaf)) continue;
+        const text = (leaf.textContent || "").trim();
+        if (/^arbiter(?:-tool)?$/i.test(text)) return text;
+      }
+      const headers = node.querySelectorAll(
+        "[class*='language' i], [class*='header' i], [class*='title' i], [data-language]"
+      );
+      for (const header of headers) {
+        if (header.contains(blockEl)) continue;
+        const label = (header.textContent || "").replace(/\s+/g, " ").trim();
+        if (label && label.length <= 80) return label;
+      }
+    }
+    return "";
+  }
+
+  function hasArbiterTag(value) {
+    const text = String(value || "").trim();
+    if (!text) return false;
+    // Exact language label, a delimited word, or a label the renderer glued to
+    // UI text ("arbiterCopy code"). Lowercase follow-on characters are rejected
+    // so ordinary words like "arbiters" never qualify.
+    return (
+      /^arbiter(?:-tool)?$/i.test(text) ||
+      /(?:^|[^A-Za-z0-9])arbiter(?:-tool)?(?![A-Za-z0-9])/i.test(text) ||
+      /^arbiter(?:-tool)?(?=[A-Z])/.test(text)
+    );
+  }
+
   function looksTagged(blockEl, codeEl, rawText) {
     const classText = [
       blockEl.getAttribute("class") || "",
@@ -713,31 +906,36 @@
       codeEl.getAttribute("data-code-language") || "",
       blockEl.parentElement ? blockEl.parentElement.getAttribute("data-language") || "" : "",
     ].join(" ");
-    if (/\barbiter(?:-tool)?\b/i.test(classText)) return true;
+    if (hasArbiterTag(classText)) return true;
 
-    const header = blockEl.parentElement
-      ? blockEl.parentElement.querySelector("[class*='language' i], [class*='header' i], [class*='title' i]")
-      : null;
-    if (header) {
-      const label = (header.textContent || "").trim();
-      if (label.length <= 80 && /\barbiter(?:-tool)?\b/i.test(label)) return true;
-    }
+    if (hasArbiterTag(blockHeaderLabel(blockEl))) return true;
     return /^```arbiter(?:-tool)?\b/i.test(String(rawText || "").trim());
   }
 
   function collectTaggedBlocks() {
+    // Always scan the whole document. Adapter containers are a hint for message
+    // resolution, not a hard boundary: chat UIs re-parent messages, keep empty
+    // duplicate scrollers, and create conversation ids late. A block can only be
+    // queued if it carries an `arbiter` label, so scanning broadly is safe.
     const container = adapter.getMessagesContainer() || document.body;
-    const nodes = container.querySelectorAll("pre, code");
+    const nodes = document.body.querySelectorAll("pre, code");
     const blocks = [];
     const handled = new Set();
+    // Only skip the actual composer. Some chat UIs wrap the whole thread in a
+    // <form>, so a broad form/contenteditable guard would discard every reply.
+    // Cache it once per scan instead of re-querying for every node.
+    const composer = adapter.getComposer();
 
     for (const node of nodes) {
       if (node.closest("[data-arbiter-ui]")) continue;
-      if (node.closest("form, textarea, input, [contenteditable='true']")) continue;
+      if (composer && composer.contains(node)) continue;
       const blockEl = node.tagName === "PRE" ? node : node.closest("pre") || node;
       if (handled.has(blockEl)) continue;
       handled.add(blockEl);
       if (blockEl.querySelector("pre")) continue;
+      // Hidden copies (mobile/desktop duplicates, collapsed panels) must not
+      // burn a "seen" key for the visible reply the user is actually reading.
+      if (typeof adapter.isVisible === "function" && !adapter.isVisible(blockEl)) continue;
       const codeEl = blockEl.tagName === "PRE" ? blockEl.querySelector("code") : blockEl;
       if (!codeEl) continue;
       const rawText = codeEl.textContent || blockEl.textContent || "";
@@ -765,6 +963,18 @@
     const commands = [];
     for (const item of items) {
       if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      if (item.tool === "http.fetch" || item.action === "http.fetch") {
+        const fetched = parseHttpFetchItem(item);
+        if (fetched.error) return { error: fetched.error };
+        commands.push(fetched.entry);
+        continue;
+      }
+      if (item.tool === "shell.background") {
+        const parsedAction = parseActionItem({ ...item, action: "session.start" });
+        if (parsedAction.error) return { error: parsedAction.error };
+        commands.push(parsedAction.entry);
+        continue;
+      }
       if (item.action != null) {
         const parsedAction = parseActionItem(item);
         if (parsedAction.error) return { error: parsedAction.error };
@@ -793,6 +1003,62 @@
     }
     if (!commands.length) return { error: "no valid command or action found" };
     return { commands };
+  }
+
+  function parseHttpFetchItem(item) {
+    const url = typeof item.url === "string" ? item.url.trim() : "";
+    if (!url) return { error: "http.fetch requires a url" };
+    if (url.length > 2048) return { error: "http.fetch url is too long" };
+    let target;
+    try {
+      target = new URL(url);
+    } catch {
+      return { error: "http.fetch url is not a valid URL" };
+    }
+    if (target.protocol !== "http:" && target.protocol !== "https:") {
+      return { error: "http.fetch only supports http and https" };
+    }
+    if (target.username || target.password) {
+      return { error: "http.fetch does not allow credentials in the URL" };
+    }
+    const method = item.method == null || item.method === "" ? "GET" : String(item.method).toUpperCase();
+    if (method !== "GET" && method !== "POST") {
+      return { error: "http.fetch supports GET and POST only" };
+    }
+    const headers = {};
+    if (item.headers != null) {
+      if (typeof item.headers !== "object" || Array.isArray(item.headers)) {
+        return { error: "http.fetch headers must be an object of strings" };
+      }
+      for (const [name, value] of Object.entries(item.headers)) {
+        if (typeof value !== "string") return { error: "http.fetch header values must be strings" };
+        if (/^(?:host|content-length|connection|transfer-encoding)$/i.test(name)) {
+          return { error: `http.fetch header "${name}" is not allowed` };
+        }
+        headers[name.slice(0, 120)] = value.slice(0, 2000);
+      }
+    }
+    let body = null;
+    if (item.body != null) {
+      if (item.body !== "" && typeof item.body !== "string") {
+        return { error: "http.fetch body must be a string" };
+      }
+      if (String(item.body).length > 65536) return { error: "http.fetch body is too large" };
+      if (method !== "POST") return { error: "http.fetch body is only allowed with POST" };
+      body = String(item.body);
+    }
+    return {
+      entry: {
+        kind: "exec",
+        tool: "http.fetch",
+        command: `${method} ${url}`,
+        runtime: "http",
+        fetch: { url, method, headers, body },
+        cwd: "",
+        reason: typeof item.reason === "string" ? item.reason.slice(0, 400) : "",
+        timeoutMs: null,
+      },
+    };
   }
 
   function parseActionItem(item) {
@@ -884,17 +1150,33 @@
     scanTimer = setTimeout(() => {
       scanTimer = null;
       scan();
-    }, delay == null ? 650 : delay);
+    }, delay == null ? SCAN_DEBOUNCE_MS : delay);
+  }
+
+  // Diagnostics for support and automated checks. This lives in the content
+  // script's isolated world, so page scripts can neither read nor spoof it.
+  function debugScan(extra) {
+    try {
+      globalThis.__arbiterDebug = {
+        at: Date.now(),
+        href: location.href,
+        ...extra,
+      };
+    } catch {
+      /* diagnostics must never break detection */
+    }
   }
 
   function scan(options) {
     const baseline = Boolean(options && options.baseline);
+    if (!executedReady) return;
     if (!agentMode && !baseline) return;
     let container;
     let blocks;
     try {
       ({ container, blocks } = collectTaggedBlocks());
-    } catch {
+    } catch (error) {
+      debugScan({ error: String((error && error.message) || error) });
       return;
     }
     const now = Date.now();
@@ -906,6 +1188,10 @@
       const messageKey = adapter.messageKey(messageEl);
       const key = messageKey + "::" + hashText(block.text);
       activeKeys.add(key);
+      if (executedBlocks.has(executedKey(block.text))) {
+        seenBlocks.add(key);
+        continue;
+      }
       if (seenBlocks.has(key) || invalidBlocks.has(key)) continue;
       if (baseline) {
         seenBlocks.add(key);
@@ -934,6 +1220,14 @@
     for (const key of [...candidates.keys()]) {
       if (!activeKeys.has(key)) candidates.delete(key);
     }
+    debugScan({
+      agentMode,
+      conversationKey,
+      container: container && container.tagName ? container.tagName + "." + String(container.className || "").slice(0, 40) : String(container),
+      blocks: blocks.length,
+      candidates: candidates.size,
+      seen: seenBlocks.size,
+    });
     if (baseline) return;
     maybeProcessCandidates();
   }
@@ -960,9 +1254,21 @@
         parsed = { error: "could not parse the block" };
       }
       if (parsed.error) {
+        // Mid-stream the fence can be temporarily unparseable. Keep the
+        // candidate and retry once the stream settles instead of blacklisting a
+        // block that will become valid a moment later.
+        debugScan({ parseError: parsed.error, text: String(candidate.text || "").slice(0, 120) });
+        if (streaming) continue;
         invalidBlocks.add(key);
         candidates.delete(key);
-        if (hud) hud.toast("Ignored arbiter block: " + parsed.error, "warn");
+        // Keep a durable diagnostic: the toast disappears after 3.6 s, while the
+        // block stays blacklisted until the conversation or mode changes.
+        debugScan({ invalid: String(parsed.error || ""), invalidKey: key, text: String(candidate.text || "").slice(0, 120) });
+        if (hud && !invalidToasts.has(key)) {
+          invalidToasts.add(key);
+          if (invalidToasts.size > 200) invalidToasts.delete(invalidToasts.values().next().value);
+          hud.toast("Ignored arbiter block: " + String(parsed.error || "").slice(0, 80), "warn");
+        }
         continue;
       }
       seenBlocks.add(key);
@@ -986,7 +1292,16 @@
   function enqueueCommands(candidate, commands) {
     const messageKey = adapter.messageKey(candidate.messageEl);
     let ctx = contexts.get(messageKey);
-    if (ctx && (ctx.halted || ctx.completed)) return;
+    if (ctx && (ctx.halted || ctx.completed)) {
+      // An assistant turn can contain more than one tagged block, and a send
+      // failure should not permanently silence the message. Re-open the context
+      // rather than dropping work the user was shown. A running context keeps
+      // its queue, so the next block is appended and picked up in order.
+      if (ctx.running) return;
+      ctx.halted = false;
+      ctx.completed = false;
+      ctx.haltReason = null;
+    }
     if (!ctx) {
       ctx = {
         key: messageKey,
@@ -1007,6 +1322,7 @@
       contexts.set(messageKey, ctx);
     }
     const room = MAX_COMMANDS - ctx.enqueued;
+    debugScan({ enqueue: commands.length, messageKey, room });
     if (room <= 0) {
       if (hud) hud.toast("Arbiter runs at most 5 commands per assistant message.", "warn");
       return;
@@ -1015,6 +1331,7 @@
       ctx.queue.push({ ...command, status: "queued", requestId: null, result: null });
       ctx.enqueued += 1;
     }
+    rememberExecuted(candidate.text);
     if (commands.length > room && hud) {
       hud.toast("Only the first 5 commands in this message were queued.", "warn");
     }
@@ -1048,6 +1365,7 @@
               cwd: item.cwd || undefined,
               title: item.title || undefined,
               reason: item.reason || undefined,
+              access: accessMode,
               source: src({ messageId: ctx.key }),
             },
           },
@@ -1112,6 +1430,9 @@
             cwd: item.cwd || undefined,
             reason: item.reason || undefined,
             timeoutMs: item.timeoutMs || undefined,
+            access: accessMode,
+            tool: item.tool || undefined,
+            fetch: item.fetch || undefined,
             source: src({ messageId: ctx.key }),
           },
         },
@@ -1544,6 +1865,8 @@
     if (enabled === agentMode) return;
     if (!enabled) {
       setAgentModeState(false);
+      writeTabAgentMode(false);
+      saveAgentModePreference(false);
       haltAll("agent-off");
       agentModes = { ...agentModes };
       delete agentModes[conversationKey];
@@ -1553,9 +1876,12 @@
       return;
     }
 
-    // Never replay old commands from conversation history.
+    // Never replay old commands from conversation history. Clearing the invalid
+    // set lets a malformed block be retried after the user edits it.
+    invalidBlocks.clear();
     baselineScan();
     setAgentModeState(true);
+    writeTabAgentMode(true);
     agentModes = { ...agentModes, [conversationKey]: { enabled: true, updatedAt: Date.now() } };
     const response = await request("agent.set", { key: conversationKey, enabled: true });
     if (!response.ok) {
@@ -1563,6 +1889,7 @@
       if (hud) hud.toast(response.error || "Could not enable agent mode.", "error");
       return;
     }
+    saveAgentModePreference(true);
     if (!hud) return;
     hud.toast("Agent mode on. Only ```arbiter blocks are executed.", "success");
     if (settings.autoTeach) {
@@ -1732,10 +2059,21 @@
     conversationId = nextId;
     conversationKey = adapter.id + "::" + conversationId;
     candidates.clear();
+    // A new conversation is still empty at navigation time; baseline now so a
+    // reply arriving inside the 900 ms settle window is not marked as history.
+    // Do not baseline again at 900 ms.
+    invalidBlocks.clear();
+    baselineScan();
     if (port) port.postMessage({ type: "register", site: adapter.id, url: location.href, conversationKey });
-    setAgentModeState(Boolean(agentModes[conversationKey] && agentModes[conversationKey].enabled));
+    const storedMode = Boolean(agentModes[conversationKey] && agentModes[conversationKey].enabled);
+    const tabMode = readTabAgentMode();
+    setAgentModeState(storedMode || tabMode);
+    if (tabMode && !storedMode) {
+      // Keep the background's per-conversation view in step with the tab so the
+      // control panel and options page show the real state.
+      void request("agent.set", { key: conversationKey, enabled: true });
+    }
     setTimeout(() => {
-      baselineScan();
       scan();
     }, 900);
   }
@@ -1743,7 +2081,7 @@
   function startObservers() {
     const observer = new MutationObserver(() => {
       if (!agentMode) return;
-      scheduleScan(700);
+      scheduleScan(SCAN_DEBOUNCE_MS);
     });
     try {
       observer.observe(document.body || document.documentElement, {
@@ -1758,7 +2096,7 @@
     periodicTimer = setInterval(() => {
       checkNavigation();
       if (agentMode) scan();
-    }, 2800);
+    }, PERIODIC_SCAN_MS);
 
     window.addEventListener("popstate", checkNavigation);
     window.addEventListener("hashchange", checkNavigation);
@@ -1777,5 +2115,6 @@
   /* ------------------------------------------------------------------ */
 
   connectPort();
+  loadExecutedBlocks();
   startObservers();
 })();

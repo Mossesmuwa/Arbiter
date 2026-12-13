@@ -111,6 +111,7 @@ async function main() {
   let actualPort = 0;
   let httpServer;
   let wsServer;
+  let runnerServer;
   let stopping = false;
 
   const removePid = () => {
@@ -127,6 +128,7 @@ async function main() {
     stopping = true;
     logger.info(`shutting down (${signal})`);
     try { wsServer?.close(); } catch { /* ignore */ }
+    try { await runnerServer?.close(); } catch (error) { logger.warn('runner shutdown failed', error); }
     try { await engine.shutdown(); } catch (error) { logger.warn('engine shutdown failed', error); }
     await new Promise((resolve) => {
       const timer = setTimeout(resolve, 2_500);
@@ -194,6 +196,16 @@ async function main() {
   });
   actualPort = httpServer.address().port;
 
+  if (config.runner.enabled) {
+    try {
+      const { createRunnerServer } = await import('./runner/server.js');
+      runnerServer = createRunnerServer({ config, logger, platform });
+      logger.info(`Runner protocol: ws://127.0.0.1:${actualPort}/runner`);
+    } catch (error) {
+      logger.warn('runner protocol unavailable', error);
+    }
+  }
+
   wsServer = createWsServer({
     server: httpServer,
     config,
@@ -204,6 +216,7 @@ async function main() {
     audit,
     logger,
     getPort: () => actualPort,
+    runner: runnerServer,
   });
 
   fs.writeFileSync(config.pidPath, String(process.pid), 'utf8');

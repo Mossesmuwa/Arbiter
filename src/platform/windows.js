@@ -38,7 +38,7 @@ export class WindowsAdapter extends PlatformAdapter {
   get name() { return 'Windows'; }
 
   get capabilities() {
-    const list = ['files', 'mcp', 'notifications', 'startup'];
+    const list = ['http', 'files', 'mcp', 'notifications', 'startup'];
     for (const runtime of ['powershell', 'pwsh', 'cmd', 'node', 'python']) {
       if (this.tools[runtime]) list.unshift(runtime);
     }

@@ -342,11 +342,11 @@ const TOOLS = [
   },
   {
     name: 'run_command',
-    description: 'Run a command with a specific runtime: bash or powershell/pwsh/cmd on Windows, plus node and python on both.',
+    description: 'Run a command with a specific runtime: bash or powershell/pwsh/cmd on Windows, plus node and python on both. Use runtime "http" with a "GET <url>" or "POST <url>" command for a policy-checked HTTP fetch.',
     inputSchema: {
       type: 'object',
       properties: {
-        runtime: { type: 'string', enum: ['bash', 'powershell', 'pwsh', 'cmd', 'node', 'python'] },
+        runtime: { type: 'string', enum: ['bash', 'powershell', 'pwsh', 'cmd', 'node', 'python', 'http'] },
         command: { type: 'string' },
         cwd: { type: 'string' },
         timeout_ms: { type: 'integer', minimum: 1000, maximum: 1800000 },

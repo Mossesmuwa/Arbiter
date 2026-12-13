@@ -426,7 +426,7 @@
     if (explicit) {
       key = "id:" + explicit.slice(0, 160);
     } else {
-      const text = (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 120);
+      const full = (el.textContent || "").replace(/\s+/g, " ").trim();
       let index = -1;
       try {
         const parent = el.parentElement;
@@ -434,7 +434,12 @@
       } catch {
         index = -1;
       }
-      key = "pos:" + index + ":" + text.length + ":" + text.slice(0, 60);
+      // Position alone collides: every assistant turn sits at the same index of
+      // its own wrapper. Mix in a hash of the full turn text so two different
+      // replies that merely share an opening sentence stay distinct.
+      let hash = 0;
+      for (let i = 0; i < full.length; i += 1) hash = (hash * 31 + full.charCodeAt(i)) | 0;
+      key = "pos:" + index + ":" + full.length + ":" + (hash >>> 0).toString(36);
     }
     Object.defineProperty(el, "__arbiterMessageKey", {
       value: key,
@@ -458,19 +463,19 @@
     let el = blockEl;
     let best = null;
     for (let depth = 0; el && el !== document.documentElement && depth < 16; depth++, el = el.parentElement) {
-      if (container && el === container) break;
       if (el.matches && el.matches(anchors)) {
         if (el.getAttribute("data-message-author-role") === "user") return null;
         best = el;
         break;
       }
+      if (container && el === container) break;
       if (container && el.parentElement === container) {
         best = el;
         break;
       }
     }
     if (!best) best = blockEl.closest("article, li") || blockEl.parentElement;
-    if (!best || best === document.body) return null;
+    if (!best || best === document.body || best === container) return null;
     return best;
   }
 
@@ -513,6 +518,7 @@
       },
       messageKey,
       isUserMessage,
+      isVisible,
       getConversationId() {
         return config.conversationId ? config.conversationId(location) : defaultConversationId(location);
       },
@@ -604,7 +610,13 @@
       ],
       stopSelectors: ["[data-testid='minds-chat-stop-button']"],
       anchorSelectors: [".assistant", ".assistant-content"],
+      // The live chat renders inside `.minds-chat-scroll`. A `virtuoso-item-list`
+      // node also exists on the page but can be an empty shell (e.g. the mobile
+      // layout), so it stays as a lower-priority fallback only.
       containerSelectors: [
+        ".minds-chat-scroll",
+        "[class*='minds-chat-scroll']",
+        ".minds-chat-container",
         "[data-testid='virtuoso-item-list']",
         "[data-testid='virtuoso-scroller']",
       ],
