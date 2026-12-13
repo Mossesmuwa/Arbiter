@@ -498,9 +498,9 @@
     if (hud) {
       hud.setAccessMode(next);
       if (next === "full") {
-        hud.toast("Full access: commands run without a card. Critical commands stay blocked.", "warn");
+        hud.toast("Full access: commands, terminals and file changes run without a card. Critical commands stay blocked.", "warn");
       } else if (next === "read") {
-        hud.toast("Read-only: commands that can change your PC are denied.", "info");
+        hud.toast("Read-only: anything that can change your PC is denied without a card.", "info");
       }
     }
   }

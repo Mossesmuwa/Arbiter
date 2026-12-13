@@ -183,7 +183,7 @@ export class SystemService {
     return { ports };
   }
 
-  async killProcess({ pid = null, name = '', force = true } = {}, { opId = null, source = {} } = {}) {
+  async killProcess({ pid = null, name = '', force = true } = {}, { opId = null, source = {}, access } = {}) {
     const numericPid = Number(pid);
     const processName = text(name, 120);
     if (!Number.isInteger(numericPid) && !processName) {
@@ -210,6 +210,7 @@ export class SystemService {
         tags: ['process'],
       },
       source,
+      access,
     });
     if (decision.decision !== 'approve') {
       return { ok: false, denied: true, message: decision.note || 'Denied by user', decision: decision.decision };
@@ -264,7 +265,7 @@ export class SystemService {
     }
   }
 
-  async screenshot({ opId = null, source = {}, allScreens = true } = {}) {
+  async screenshot({ opId = null, source = {}, access, allScreens = true } = {}) {
     const decision = await this.engine.requestApproval({
       requestId: opId,
       kind: 'screenshot',
@@ -278,6 +279,7 @@ export class SystemService {
         tags: ['privacy', 'screenshot'],
       },
       source,
+      access,
     });
     if (decision.decision !== 'approve') {
       return { ok: false, denied: true, message: decision.note || 'Denied by user', decision: decision.decision };
@@ -334,7 +336,7 @@ Write-Output "$($bounds.Width)x$($bounds.Height)"
     }
   }
 
-  async clipboardRead({ opId = null, source = {} } = {}) {
+  async clipboardRead({ opId = null, source = {}, access } = {}) {
     const decision = await this.engine.requestApproval({
       requestId: opId,
       kind: 'clipboard_read',
@@ -348,6 +350,7 @@ Write-Output "$($bounds.Width)x$($bounds.Height)"
         tags: ['privacy', 'clipboard'],
       },
       source,
+      access,
     });
     if (decision.decision !== 'approve') {
       return { ok: false, denied: true, message: decision.note || 'Denied by user', decision: decision.decision };
@@ -365,7 +368,7 @@ Write-Output "$($bounds.Width)x$($bounds.Height)"
     }
   }
 
-  async clipboardWrite(content, { opId = null, source = {} } = {}) {
+  async clipboardWrite(content, { opId = null, source = {}, access } = {}) {
     const value = typeof content === 'string' ? content : String(content ?? '');
     if (value.length > 200_000) return { ok: false, message: 'Clipboard text is too large (max 200 KB)' };
     const decision = await this.engine.requestApproval({
@@ -382,6 +385,7 @@ Write-Output "$($bounds.Width)x$($bounds.Height)"
         tags: ['clipboard'],
       },
       source,
+      access,
     });
     if (decision.decision !== 'approve') {
       return { ok: false, denied: true, message: decision.note || 'Denied by user', decision: decision.decision };
@@ -404,7 +408,7 @@ Write-Output "$($bounds.Width)x$($bounds.Height)"
     }
   }
 
-  async open(target, { opId = null, source = {} } = {}) {
+  async open(target, { opId = null, source = {}, access } = {}) {
     const value = text(target, 2_048);
     if (!value) return { ok: false, message: 'A path or URL is required' };
     const isUrl = /^https?:\/\//i.test(value);
@@ -421,6 +425,7 @@ Write-Output "$($bounds.Width)x$($bounds.Height)"
         tags: ['open'],
       },
       source,
+      access,
     });
     if (decision.decision !== 'approve') {
       return { ok: false, denied: true, message: decision.note || 'Denied by user', decision: decision.decision };

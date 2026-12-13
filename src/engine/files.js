@@ -511,7 +511,7 @@ export class FileService {
     };
   }
 
-  async patch(input, edits, { opId = null, source = {} } = {}) {
+  async patch(input, edits, { opId = null, source = {}, access } = {}) {
     if (!Array.isArray(edits) || edits.length === 0) {
       throw new FsError('At least one edit is required', 'invalid-edits');
     }
@@ -566,6 +566,7 @@ export class FileService {
       path: target,
       bytes,
       source,
+      access,
       risk: {
         level: 'high',
         score: 65,
@@ -591,7 +592,7 @@ export class FileService {
     });
   }
 
-  async copy(fromInput, toInput, { opId = null, source = {} } = {}) {
+  async copy(fromInput, toInput, { opId = null, source = {}, access } = {}) {
     const from = await this.resolve(fromInput, { mustExist: true, followFinal: false });
     if (from.isSymlink) throw new FsError('Refusing to copy a symbolic link', 'symlink-target');
     const to = await this.resolve(toInput, { followFinal: false });
@@ -606,6 +607,7 @@ export class FileService {
       path: from.path,
       targetPath: to.path,
       source,
+      access,
       risk: {
         level: 'medium',
         score: 45,
@@ -662,13 +664,14 @@ export class FileService {
     };
   }
 
-  async executeMutation({ opId, kind, title, path: target, targetPath, bytes, source, risk, action }) {
+  async executeMutation({ opId, kind, title, path: target, targetPath, bytes, source, access, risk, action }) {
     const decision = await this.engine.requestApproval(this.approvalPayload(kind, title, {
       requestId: opId,
       path: target,
       targetPath,
       bytes,
       source,
+      access,
       risk: risk || {
         level: 'high',
         score: 70,
@@ -722,7 +725,7 @@ export class FileService {
     }
   }
 
-  async write(input, content, { opId = null, createDirs = false, source = {} } = {}) {
+  async write(input, content, { opId = null, createDirs = false, source = {}, access } = {}) {
     if (typeof content !== 'string') throw new FsError('Content must be a string', 'invalid-content');
     const bytes = Buffer.byteLength(content, 'utf8');
     if (bytes > MAX_WRITE_BYTES) {
@@ -744,6 +747,7 @@ export class FileService {
       path: resolved.path,
       bytes,
       source,
+      access,
       risk: {
         level: 'medium',
         score: 45,
@@ -770,7 +774,7 @@ export class FileService {
     });
   }
 
-  async mkdir(input, { opId = null, source = {} } = {}) {
+  async mkdir(input, { opId = null, source = {}, access } = {}) {
     const resolved = await this.resolve(input, { followFinal: false });
     if (resolved.lstat) throw new FsError('Path already exists', 'already-exists');
     if (resolved.isSymlink) throw new FsError('Refusing to create through a symbolic link', 'symlink-target');
@@ -780,6 +784,7 @@ export class FileService {
       title: 'Create folder',
       path: resolved.path,
       source,
+      access,
       risk: {
         level: 'medium',
         score: 40,
@@ -794,7 +799,7 @@ export class FileService {
     });
   }
 
-  async move(input, targetInput, { opId = null, source = {} } = {}) {
+  async move(input, targetInput, { opId = null, source = {}, access } = {}) {
     const from = await this.resolve(input, { mustExist: true, followFinal: false });
     const to = await this.resolve(targetInput, { followFinal: false });
     if (to.lstat) throw new FsError('Target already exists', 'target-exists');
@@ -807,6 +812,7 @@ export class FileService {
       path: from.path,
       targetPath: to.path,
       source,
+      access,
       risk: {
         level: 'high',
         score: 70,
@@ -833,7 +839,7 @@ export class FileService {
     });
   }
 
-  async delete(input, { recursive = false, opId = null, source = {} } = {}) {
+  async delete(input, { recursive = false, opId = null, source = {}, access } = {}) {
     const resolved = await this.resolve(input, { mustExist: true, followFinal: false });
     const { all } = this.roots();
     const normalized = process.platform === 'win32' ? resolved.path.toLowerCase() : resolved.path;
@@ -850,6 +856,7 @@ export class FileService {
       title: recursive ? 'Delete folder tree' : 'Delete path',
       path: resolved.path,
       source,
+      access,
       risk: {
         level: recursive ? 'high' : 'medium',
         score: recursive ? 80 : 55,

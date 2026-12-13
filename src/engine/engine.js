@@ -215,6 +215,28 @@ export class ExecutionEngine extends EventEmitter {
     if (this.emergency.engaged) {
       return { decision: 'deny', by: 'system', note: this.emergency.reason || 'Emergency stop is engaged', scope: 'once' };
     }
+    // Access modes apply to every action that asks for approval, not only to
+    // commands: file changes and system actions follow the same rules.
+    const access = normalizeAccess(payload.access);
+    if (access === 'read' && !isReadOnlyAllowed(payload.risk)) {
+      // Read-only mode refuses anything that is not provably read-only before
+      // it can reach an approval card.
+      return { decision: 'deny', by: 'policy', note: READ_ONLY_MESSAGE, scope: 'once' };
+    }
+    if (access === 'full') {
+      if (this.config.blockCritical && payload.risk?.level === 'critical') {
+        return {
+          decision: 'deny',
+          by: 'policy',
+          note: 'Critical-risk actions are blocked by policy even in full access mode.',
+          scope: 'once',
+        };
+      }
+      return { decision: 'approve', by: 'full-access', note: 'Full access mode', scope: 'once', auto: true };
+    }
+    if (access === 'read') {
+      return { decision: 'approve', by: 'policy', note: 'Read-only access mode', scope: 'once', auto: true };
+    }
     const hash = approvalHash(payload);
     if (this.sessionAllowed(payload, hash)) {
       return { decision: 'approve', by: 'session', note: 'Approved for this session', scope: 'session', auto: true };

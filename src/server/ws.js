@@ -3,6 +3,7 @@ import { URL } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
 import { APP_VERSION, PROTOCOL_VERSION } from '../config.js';
 import { randomId, timingSafeEqualText } from '../util/id.js';
+import { normalizeAccess } from '../engine/access.js';
 
 const ROLES = new Set(['extension', 'control', 'desktop', 'cli']);
 const CONTROL_ROLES = new Set(['control', 'desktop', 'cli']);
@@ -441,6 +442,9 @@ export function createWsServer({ server, config, engine, files, system, adapter,
   async function handleFs(client, message) {
     const opId = text(message.opId, 120) || randomId('op');
     const source = { ...safeSource(message.source), client: client.role };
+    // The access mode the client is in (ask / read / full) decides whether this
+    // action needs an approval card, exactly as it does for commands.
+    const access = normalizeAccess(message.access);
     try {
       switch (message.type) {
         case 'fs.list': {
@@ -503,27 +507,28 @@ export function createWsServer({ server, config, engine, files, system, adapter,
             opId,
             createDirs: Boolean(message.createDirs),
             source,
+            access,
           });
           send(client.ws, { ...result, type: 'fs.result', opId });
           return;
         }
         case 'fs.patch': {
-          const result = await files.patch(message.path, message.edits, { opId, source });
+          const result = await files.patch(message.path, message.edits, { opId, source, access });
           send(client.ws, { ...result, type: 'fs.result', opId });
           return;
         }
         case 'fs.copy': {
-          const result = await files.copy(message.from, message.to, { opId, source });
+          const result = await files.copy(message.from, message.to, { opId, source, access });
           send(client.ws, { ...result, type: 'fs.result', opId });
           return;
         }
         case 'fs.mkdir': {
-          const result = await files.mkdir(message.path, { opId, source });
+          const result = await files.mkdir(message.path, { opId, source, access });
           send(client.ws, { ...result, type: 'fs.result', opId });
           return;
         }
         case 'fs.move': {
-          const result = await files.move(message.from, message.to, { opId, source });
+          const result = await files.move(message.from, message.to, { opId, source, access });
           send(client.ws, { ...result, type: 'fs.result', opId });
           return;
         }
@@ -532,6 +537,7 @@ export function createWsServer({ server, config, engine, files, system, adapter,
             recursive: Boolean(message.recursive),
             opId,
             source,
+            access,
           });
           send(client.ws, { ...result, type: 'fs.result', opId });
           return;
@@ -562,6 +568,9 @@ export function createWsServer({ server, config, engine, files, system, adapter,
   async function handleSystem(client, message) {
     const opId = text(message.opId, 120) || randomId('op');
     const source = { ...safeSource(message.source), client: client.role };
+    // The access mode the client is in (ask / read / full) decides whether this
+    // action needs an approval card, exactly as it does for commands.
+    const access = normalizeAccess(message.access);
     if (!system) {
       send(client.ws, { type: 'system.error', opId, code: 'unavailable', message: 'System service unavailable' });
       return;
@@ -584,29 +593,29 @@ export function createWsServer({ server, config, engine, files, system, adapter,
           return;
         }
         case 'system.screenshot': {
-          const result = await system.screenshot({ opId, source, allScreens: message.allScreens !== false });
+          const result = await system.screenshot({ opId, source, access, allScreens: message.allScreens !== false });
           send(client.ws, { ...result, type: 'system.screenshot.result', opId });
           return;
         }
         case 'system.clipboard.read': {
-          const result = await system.clipboardRead({ opId, source });
+          const result = await system.clipboardRead({ opId, source, access });
           send(client.ws, { ...result, type: 'system.clipboard.result', opId });
           return;
         }
         case 'system.clipboard.write': {
-          const result = await system.clipboardWrite(message.content, { opId, source });
+          const result = await system.clipboardWrite(message.content, { opId, source, access });
           send(client.ws, { ...result, type: 'system.clipboard.result', opId });
           return;
         }
         case 'system.open': {
-          const result = await system.open(message.target || message.path || message.url, { opId, source });
+          const result = await system.open(message.target || message.path || message.url, { opId, source, access });
           send(client.ws, { ...result, type: 'system.result', opId });
           return;
         }
         case 'process.kill': {
           const result = await system.killProcess(
             { pid: message.pid, name: message.name, force: message.force !== false },
-            { opId, source },
+            { opId, source, access },
           );
           send(client.ws, { ...result, type: 'process.kill.result', opId });
           return;
