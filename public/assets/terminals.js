@@ -263,7 +263,7 @@ function renderTerminalCard(ctx, session, compact = false) {
       ),
       h("pre", {
         class: `terminal-pre${output ? "" : " is-empty"}`,
-        dataset: { terminalOutput: sessionId },
+        dataset: { terminalOutput: sessionId, focusKey: `terminal-output-${sessionId}` },
         tabindex: "0",
         role: "group",
         "aria-label": `Output for ${toText(session.title, "terminal")}`,

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Arbiter - AI terminal for Windows",
+  "name": "Arbiter - human-approved AI terminal",
   "version": "0.1.0",
-  "description": "Human-approved execution for AI. Connect AI chat sites to a local Windows service, approve commands, and stream real output.",
+  "description": "Human-approved execution for AI. Connect AI chat sites to a local Arbiter service, approve commands, and stream real output.",
   "browser_specific_settings": {
     "gecko": {
       "id": "arbiter@local.dev",

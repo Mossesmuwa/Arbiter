@@ -1409,7 +1409,7 @@
       return lines.join("\n");
     });
     return [
-      "[ARBITER AUTO-RESULT] Real output from the user's Windows machine. Do not fabricate results.",
+      "[ARBITER AUTO-RESULT] Real output from the user's machine. Do not fabricate results.",
       "",
       parts.join("\n\n"),
       "",

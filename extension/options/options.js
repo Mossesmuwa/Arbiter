@@ -267,7 +267,8 @@
     const connected = conn === "connected";
 
     ui.connDot.setAttribute("data-conn", conn);
-    ui.connText.textContent = CONN_LABEL[conn] || "Offline";
+    const connLabel = CONN_LABEL[conn] || "Offline";
+    if (ui.connText.textContent !== connLabel) ui.connText.textContent = connLabel;
     ui.connText.title = state && state.server ? String(state.server.hostname || "local") : "Arbiter connection";
 
     ui.statusValue.textContent = connected
@@ -340,7 +341,6 @@
 
     if (!response.ok) {
       showMessage(ui.pairMsg, response.error || "Pairing failed. Check the token and port.", true);
-      toast("Pairing failed.", "error");
       return;
     }
 
@@ -360,7 +360,6 @@
     if (!response.ok) {
       const message = response.error || "Could not save the setting.";
       showMessage(options.messageEl, message, true);
-      toast(message, "error");
       return false;
     }
 

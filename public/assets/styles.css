@@ -31,7 +31,7 @@
   --text: #eef4f1;
   --text-soft: #cbd6d2;
   --muted: #8b979d;
-  --muted-2: #7f8b92;
+  --muted-2: #87929a;
   --lime: #c6ff4a;
   --lime-soft: rgba(198, 255, 74, 0.12);
   --lime-line: rgba(198, 255, 74, 0.32);
@@ -1371,6 +1371,7 @@ body[data-emergency="true"] .topbar { border-bottom-color: rgba(255, 93, 93, 0.2
 .history-row { cursor: pointer; transition: background 130ms var(--ease); }
 .history-row:hover { background: rgba(255, 255, 255, 0.036); }
 .history-row:focus-visible { outline: 2px solid var(--lime); outline-offset: -2px; }
+.terminal-pre:focus-visible { outline: 2px solid var(--lime); outline-offset: -2px; }
 .history-time { color: var(--muted); font-family: var(--font-mono); font-size: 9px; white-space: nowrap; }
 .history-kind { color: var(--text-soft); font-size: 9.5px; font-weight: 600; white-space: nowrap; }
 .history-detail {

@@ -242,7 +242,7 @@
 
     ui.loadingCard.hidden = hasState;
     ui.connDot.setAttribute("data-conn", conn);
-    ui.connText.textContent = CONN_LABEL[conn] || "Offline";
+    if (ui.connText.textContent !== (CONN_LABEL[conn] || "Offline")) ui.connText.textContent = CONN_LABEL[conn] || "Offline";
     ui.connPill.title = state && state.server ? String(state.server.hostname || "Local service") : "Arbiter connection";
 
     renderPairing(hasState, hasToken, authError, port);

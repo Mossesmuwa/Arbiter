@@ -1405,6 +1405,10 @@ function renderChrome() {
   document.title = `${meta.title}${state.approvals.size ? ` (${state.approvals.size})` : ""} · Arbiter`;
 }
 
+function setTextIfChanged(element, value) {
+  if (element && element.textContent !== value) element.textContent = value;
+}
+
 function updateConnectionChrome() {
   const pill = document.getElementById("conn-pill");
   const text = document.getElementById("conn-text");
@@ -1419,8 +1423,8 @@ function updateConnectionChrome() {
   else if (state.connection === "offline") { label = "Offline"; tone = "offline"; }
   else if (state.connection === "fatal") { label = "Pairing required"; tone = "fatal"; }
   pill.dataset.state = tone;
-  text.textContent = label;
-  if (latency) latency.textContent = state.connection === "connected" && state.latency !== null ? `${state.latency} ms` : "";
+  setTextIfChanged(text, label);
+  if (latency) setTextIfChanged(latency, state.connection === "connected" && state.latency !== null ? `${state.latency} ms` : "");
 }
 
 /* ---------- Timers / announcements ---------- */

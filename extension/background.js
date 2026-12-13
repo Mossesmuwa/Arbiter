@@ -21,7 +21,7 @@ const PONG_DEADLINE_MS = 70000;
 const OP_TIMEOUT_MS = 30000;
 
 const DEFAULT_AGENT_PROMPT = [
-  "You are working with Arbiter, a local Windows execution bridge for this conversation.",
+  "You are working with Arbiter, a local execution bridge for this conversation.",
   "",
   "When you need a command run on the user's computer, include a fenced code block tagged `arbiter` containing one JSON object:",
   "",

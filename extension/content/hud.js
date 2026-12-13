@@ -42,7 +42,7 @@
       --line-strong: rgba(255, 255, 255, 0.14);
       --text: #e8ede9;
       --muted: #9aa6a0;
-      --faint: #7b8681;
+      --faint: #84908a;
       --lime: #c6ff4a;
       --cyan: #5eead4;
       --amber: #f5c451;
@@ -155,6 +155,10 @@
     .copy:focus-visible, .link:focus-visible {
       outline: 2px solid var(--lime);
       outline-offset: 2px;
+    }
+    .stop-mini:focus-visible, pre.cmd:focus-visible, pre.out:focus-visible {
+      outline: 2px solid var(--lime);
+      outline-offset: -2px;
     }
     .icon-btn svg { width: 14px; height: 14px; display: block; }
     .badge-count {
@@ -655,7 +659,7 @@
     .wrap {
       --line: rgba(255, 255, 255, 0.08);
       --muted: #9aa6a0;
-      --faint: #7b8681;
+      --faint: #84908a;
       --lime: #c6ff4a;
       --cyan: #5eead4;
       --red: #ff6b6b;
@@ -782,6 +786,7 @@
     .btn.primary { background: var(--lime); border-color: rgba(198, 255, 74, 0.6); color: #0a0f04; }
     .btn.primary:hover { background: #d9ff8c; border-color: #e2ffa2; }
     .btn:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+    pre.cmd:focus-visible, pre.out:focus-visible { outline: 2px solid var(--lime); outline-offset: -2px; }
     .btn[hidden] { display: none; }
     .foot .spacer { flex: 1; }
     .sent { color: #c8f58a; display: inline-flex; align-items: center; gap: 4px; }
@@ -1466,9 +1471,9 @@
         <div class="out-wrap">
           <div class="skeleton"><span></span><span></span><span></span></div>
           <div class="out-label" data-label="stdout" hidden>stdout</div>
-          <pre class="out stdout" hidden></pre>
+          <pre class="out stdout" tabindex="0" aria-label="Standard output" hidden></pre>
           <div class="out-label" data-label="stderr" hidden>stderr</div>
-          <pre class="out stderr" hidden></pre>
+          <pre class="out stderr" tabindex="0" aria-label="Error output" hidden></pre>
         </div>
         <div class="run-foot"></div>
       `;
@@ -1679,9 +1684,9 @@
         <div class="out-wrap">
           <div class="skeleton"><span></span><span></span><span></span></div>
           <div class="out-label" data-label="stdout" hidden>live output</div>
-          <pre class="out stdout" hidden></pre>
+          <pre class="out stdout" tabindex="0" aria-label="Terminal output" hidden></pre>
           <div class="out-label" data-label="stderr" hidden>stderr</div>
-          <pre class="out stderr" hidden></pre>
+          <pre class="out stderr" tabindex="0" aria-label="Terminal error output" hidden></pre>
         </div>
         <div class="run-foot"></div>
       `;
@@ -1919,6 +1924,11 @@
     /* Public API                                                       */
     /* ---------------------------------------------------------------- */
 
+    function setStatusText(text, title) {
+      if (ui.statusText.textContent !== text) ui.statusText.textContent = text;
+      if (ui.statusText.title !== (title || "")) ui.statusText.title = title || "";
+    }
+
     const api = {
       host,
 
@@ -1939,19 +1949,18 @@
         ui.statusDot.setAttribute("data-conn", conn);
         ui.pillDot.setAttribute("data-conn", conn);
         if (state.authError) {
-          ui.statusText.textContent = "Pairing needed";
-          ui.statusText.title = state.authError.message || "The service rejected this token";
+          setStatusText("Pairing needed", state.authError.message || "The service rejected this token");
         } else if (conn === "connected") {
-          ui.statusText.textContent = "Live · " + state.port;
-          ui.statusText.title = state.server
-            ? `${state.server.hostname || "local"} · Arbiter ${state.server.version || ""}`.trim()
-            : "Connected to the local Arbiter service";
+          setStatusText(
+            "Live · " + state.port,
+            state.server
+              ? `${state.server.hostname || "local"} · Arbiter ${state.server.version || ""}`.trim()
+              : "Connected to the local Arbiter service",
+          );
         } else if (conn === "connecting") {
-          ui.statusText.textContent = "Connecting…";
-          ui.statusText.title = "Connecting to 127.0.0.1:" + state.port;
+          setStatusText("Connecting…", "Connecting to 127.0.0.1:" + state.port);
         } else {
-          ui.statusText.textContent = "Offline";
-          ui.statusText.title = state.lastError || "Local service is not reachable";
+          setStatusText("Offline", state.lastError || "Local service is not reachable");
         }
 
         if (state.authError) {
@@ -2107,10 +2116,10 @@
           ${duration}
         </div>
         <div class="body">
-          <div class="cmd-row"><pre class="cmd">${esc(current.command || "")}</pre></div>
+          <div class="cmd-row"><pre class="cmd" tabindex="0" aria-label="Command">${esc(current.command || "")}</pre></div>
           <div class="meta">${runtime}${cwd}</div>
-          ${out ? `<div class="out-label">stdout</div><pre class="out stdout">${esc(out)}</pre>` : ""}
-          ${err ? `<div class="out-label">stderr</div><pre class="out stderr">${esc(err)}</pre>` : ""}
+          ${out ? `<div class="out-label">stdout</div><pre class="out stdout" tabindex="0" aria-label="Standard output">${esc(out)}</pre>` : ""}
+          ${err ? `<div class="out-label">stderr</div><pre class="out stderr" tabindex="0" aria-label="Error output">${esc(err)}</pre>` : ""}
           ${error}
           ${truncated}
         </div>

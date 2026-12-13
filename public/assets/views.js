@@ -417,7 +417,7 @@ function renderApprovalCard(ctx, approval) {
           badge(kindLabel(approval.kind), "muted"),
           risk.readOnly ? badge("Read-only", "cyan") : null,
         ),
-        h("h3", { class: "approval-title", id: `approval-title-${safeId(approval.approvalId)}`, text: toText(approval.title || defaultApprovalTitle(approval.kind)) }),
+        h("h2", { class: "approval-title", id: `approval-title-${safeId(approval.approvalId)}`, text: toText(approval.title || defaultApprovalTitle(approval.kind)) }),
       ),
       h("span", { class: "approval-time", text: created ? formatRelative(created) : "just now", title: created ? formatTime(created, { date: true }) : "" }),
     ),
@@ -558,7 +558,7 @@ function renderRunCard(ctx, run) {
           run.timedOut ? badge("Timed out", "amber") : null,
           run.cancelled ? badge("Cancelled", "amber") : null,
         ),
-        h("h3", { class: "run-title", text: toText(run.command, "(command not available)") }),
+        h("h2", { class: "run-title", text: toText(run.command, "(command not available)") }),
       ),
       h("div", { class: "run-side" },
         h("span", { class: "run-elapsed", dataset: isLive ? { elapsed: "run", start: startedAt || Date.now() } : undefined, text: elapsed }),
@@ -585,7 +585,7 @@ function renderRunCard(ctx, run) {
       ),
       h("pre", {
         class: `terminal-pre${output ? "" : " is-empty"}`,
-        dataset: { outputFor: requestId, empty: output ? "0" : "1" },
+        dataset: { outputFor: requestId, focusKey: `run-output-${requestId}`, empty: output ? "0" : "1" },
         tabindex: "0",
         role: "group",
         "aria-label": `Output for ${toText(run.command, "run")}`,
@@ -1146,7 +1146,7 @@ export function renderSettings(ctx) {
       h("button", { type: "button", class: "btn btn-sm", disabled: disabled || state.startup.pending, onClick: () => ctx.refreshStartup() }, icon("refresh", { size: 12 }), "Refresh status"),
       state.startup.pending ? h("span", { class: "inline-empty" }, h("span", { class: "spinner" }), "Updating…") : null,
     ),
-    notice({ iconName: "info", message: "Startup is managed by the Windows service installer. This toggle asks the service to update its own startup entry." }),
+    notice({ iconName: "info", message: "Startup is managed by the operating system. This toggle asks the service to update its own startup entry (HKCU Run on Windows, XDG autostart or a systemd user unit on Linux)." }),
   ));
 
   const addRootInput = h("input", { class: "input input-mono", id: "add-root-path", placeholder: "C:\\Users\\you\\projects", autocomplete: "off", spellcheck: "false", disabled });
