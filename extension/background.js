@@ -114,7 +114,9 @@ const DEFAULT_AGENT_PROMPT = [
   '{"action":"session.read","sessionId":"term_...","limit":16384}',
   '{"action":"session.stop","sessionId":"term_...","reason":"done"}',
   "- session.start needs your approval, then returns a `sessionId` and keeps running. Reuse that id with session.write, session.read and session.stop.",
-  "- Read-only actions need no approval: fs.search {path,query,regex,include,maxResults,contextLines}, fs.tree {path,depth}, fs.stat {path}, git.status {path}, system.processes {filter,limit}, system.ports.",
+  "- Read-only actions need no approval: fs.read {path,startLine,endLine,maxBytes}, fs.search {path,query,regex,include,maxResults,contextLines}, fs.tree {path,depth}, fs.stat {path}, git.status {path}, system.processes {filter,limit}, system.ports.",
+  '- File changes: {"action":"fs.patch","path":"{{example_project}}/app.js","edits":[{"find":"old text","replace":"new text"}]} and {"action":"fs.write","path":"{{example_project}}/notes.txt","content":"text","createDirs":true}.',
+  "- Prefer fs.read over cat and fs.patch over rewriting a whole file: they are faster, avoid shell quoting, and show exactly what changed. fs.patch edits must match the file text exactly (add `all`:true to replace every match). fs.write and fs.patch follow the access mode: a card in Ask mode, refused in Read-only mode, applied directly in Full mode.",
   "",
   "Harness features:",
   "- Access modes: the user picks ask, read-only or full access in the HUD. In full access your commands run without a card; critical commands stay blocked.",
@@ -1744,6 +1746,12 @@ async function handleSessionRequest(message, senderInfo) {
       return sessionRead(payload);
     case "session.stop":
       return sessionStop(payload);
+    case "fs.read":
+      return fsRead(payload);
+    case "fs.write":
+      return fsWrite(payload);
+    case "fs.patch":
+      return fsPatch(payload);
     case "fs.search":
       return fsSearch(payload);
     case "fs.tree":
@@ -1844,6 +1852,73 @@ async function sessionStop(payload) {
   if (!sessionId) return { ok: false, error: "Missing sessionId." };
   const reason = cleanText(payload.reason, 300) || "Stopped from the extension";
   const result = await sendOpRequest("session.stop", { sessionId, reason }, ["session.stop.result"]);
+  return result.ok ? { ok: true, data: result.data } : { ok: false, error: result.error };
+}
+
+// A write may sit on an approval card; the service gives up on a card after 5 minutes.
+const FILE_WRITE_TIMEOUT_MS = 330000;
+
+async function fsRead(payload) {
+  const path = cleanText(payload.path, 1024);
+  if (!path) return { ok: false, error: "A path is required." };
+  const result = await sendOpRequest(
+    "fs.read",
+    {
+      path,
+      startLine: clampInt(payload.startLine, 1, 100000000, undefined),
+      endLine: clampInt(payload.endLine, 1, 100000000, undefined),
+      maxBytes: clampInt(payload.maxBytes, 1024, 1048576, undefined),
+    },
+    ["fs.read.result"],
+    60000,
+  );
+  return result.ok ? { ok: true, data: result.data } : { ok: false, error: result.error };
+}
+
+async function fsWrite(payload) {
+  const path = cleanText(payload.path, 1024);
+  if (!path) return { ok: false, error: "A path is required." };
+  if (typeof payload.content !== "string") return { ok: false, error: "fs.write needs content (a string)." };
+  if (payload.content.length > 200000) return { ok: false, error: "fs.write content is too long (limit 200000 characters)." };
+  const result = await sendOpRequest(
+    "fs.write",
+    {
+      path,
+      content: payload.content,
+      createDirs: Boolean(payload.createDirs),
+      access: normalizeAccess(payload.access),
+      source: payload.source && typeof payload.source === "object" ? payload.source : undefined,
+    },
+    ["fs.result"],
+    FILE_WRITE_TIMEOUT_MS,
+  );
+  return result.ok ? { ok: true, data: result.data } : { ok: false, error: result.error };
+}
+
+async function fsPatch(payload) {
+  const path = cleanText(payload.path, 1024);
+  if (!path) return { ok: false, error: "A path is required." };
+  if (!Array.isArray(payload.edits) || !payload.edits.length || payload.edits.length > 50) {
+    return { ok: false, error: "fs.patch needs between 1 and 50 edits." };
+  }
+  const edits = [];
+  for (const edit of payload.edits) {
+    if (!edit || typeof edit.find !== "string" || !edit.find) {
+      return { ok: false, error: 'Every fs.patch edit needs a non-empty "find" string.' };
+    }
+    edits.push({ find: edit.find, replace: typeof edit.replace === "string" ? edit.replace : "", all: Boolean(edit.all) });
+  }
+  const result = await sendOpRequest(
+    "fs.patch",
+    {
+      path,
+      edits,
+      access: normalizeAccess(payload.access),
+      source: payload.source && typeof payload.source === "object" ? payload.source : undefined,
+    },
+    ["fs.result"],
+    FILE_WRITE_TIMEOUT_MS,
+  );
   return result.ok ? { ok: true, data: result.data } : { ok: false, error: result.error };
 }
 

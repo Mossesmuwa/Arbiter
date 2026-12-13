@@ -34,6 +34,7 @@
   const adapter = ArbiterAdapters.detect(location);
   const ALLOWED_RUNTIMES = new Set(["powershell", "pwsh", "cmd", "bash", "node", "python", "http"]);
   const READ_ONLY_ACTIONS = new Set([
+    "fs.read",
     "fs.search",
     "fs.tree",
     "fs.stat",
@@ -41,6 +42,10 @@
     "system.processes",
     "system.ports",
   ]);
+  // File changes follow the access mode: a card in Ask, refused in Read-only, direct in Full.
+  const FILE_WRITE_ACTIONS = new Set(["fs.write", "fs.patch"]);
+  const MAX_FILE_WRITE_CHARS = 200000;
+  const MAX_PATCH_EDITS = 50;
   const MAX_COMMANDS = 5;
   // Detection latency knobs. A tagged fence is normally complete in the DOM as
   // soon as it stops changing, so waiting seconds before showing the approval
@@ -1157,7 +1162,7 @@
     if (READ_ONLY_ACTIONS.has(action)) {
       const payload = {};
       const path = typeof item.path === "string" ? item.path.trim() : "";
-      if (["fs.search", "fs.tree", "fs.stat", "git.status"].includes(action) && !path) {
+      if (["fs.read", "fs.search", "fs.tree", "fs.stat", "git.status"].includes(action) && !path) {
         return { error: `${action} requires a path` };
       }
       if (path) payload.path = path.slice(0, 1024);
@@ -1172,6 +1177,15 @@
         if (Number.isFinite(Number(item.contextLines))) {
           payload.contextLines = Math.min(5, Math.max(0, Math.round(Number(item.contextLines))));
         }
+      } else if (action === "fs.read") {
+        if (Number.isFinite(Number(item.startLine))) payload.startLine = Math.max(1, Math.round(Number(item.startLine)));
+        if (Number.isFinite(Number(item.endLine))) payload.endLine = Math.max(1, Math.round(Number(item.endLine)));
+        if (payload.startLine && payload.endLine && payload.endLine < payload.startLine) {
+          return { error: "fs.read endLine must not be before startLine" };
+        }
+        if (Number.isFinite(Number(item.maxBytes))) {
+          payload.maxBytes = Math.min(1048576, Math.max(1024, Math.round(Number(item.maxBytes))));
+        }
       } else if (action === "fs.tree") {
         if (Number.isFinite(Number(item.depth))) payload.depth = Math.min(8, Math.max(0, Math.round(Number(item.depth))));
       } else if (action === "system.processes") {
@@ -1185,6 +1199,49 @@
           payload,
           command: path || action,
           label: action + (path ? " " + path : "") + (action === "fs.search" ? " · " + payload.query : ""),
+        },
+      };
+    }
+
+    if (FILE_WRITE_ACTIONS.has(action)) {
+      const path = typeof item.path === "string" ? item.path.trim() : "";
+      if (!path) return { error: `${action} requires a path` };
+      const payload = { path: path.slice(0, 1024) };
+      let detail = "";
+      if (action === "fs.write") {
+        if (typeof item.content !== "string") return { error: "fs.write requires content (a string)" };
+        if (item.content.length > MAX_FILE_WRITE_CHARS) {
+          return { error: `fs.write content is longer than ${MAX_FILE_WRITE_CHARS} characters; write it in parts` };
+        }
+        payload.content = item.content;
+        payload.createDirs = Boolean(item.createDirs);
+        detail = ` · ${item.content.length} chars`;
+      } else {
+        if (!Array.isArray(item.edits) || !item.edits.length) {
+          return { error: "fs.patch requires a non-empty edits array of {find, replace}" };
+        }
+        if (item.edits.length > MAX_PATCH_EDITS) return { error: `fs.patch allows at most ${MAX_PATCH_EDITS} edits` };
+        const edits = [];
+        for (const [index, edit] of item.edits.entries()) {
+          if (!edit || typeof edit.find !== "string" || !edit.find) {
+            return { error: `fs.patch edit ${index + 1} needs a non-empty "find" string` };
+          }
+          if (edit.replace != null && typeof edit.replace !== "string") {
+            return { error: `fs.patch edit ${index + 1} "replace" must be a string` };
+          }
+          edits.push({ find: edit.find, replace: edit.replace || "", all: Boolean(edit.all) });
+        }
+        payload.edits = edits;
+        detail = ` · ${edits.length} edit(s)`;
+      }
+      return {
+        entry: {
+          kind: "action",
+          action,
+          payload,
+          command: path,
+          reason: typeof item.reason === "string" ? item.reason.slice(0, 400) : "",
+          label: action + " " + path + detail,
         },
       };
     }
@@ -1597,8 +1654,13 @@
 
   async function runActionItem(ctx, item) {
     item.status = "sending";
-    const timeout = item.action === "fs.search" || item.action === "fs.tree" ? 65000 : 35000;
-    const response = await request("session.request", { action: item.action, payload: item.payload }, timeout);
+    const isWrite = FILE_WRITE_ACTIONS.has(item.action);
+    // A write may wait for an approval card, which the service gives up on after 5 minutes.
+    const timeout = isWrite ? 340000 : item.action === "fs.search" || item.action === "fs.tree" ? 65000 : 35000;
+    const payload = isWrite
+      ? { ...item.payload, access: accessMode, reason: item.reason || undefined, source: src({ messageId: ctx.key }) }
+      : item.payload;
+    const response = await request("session.request", { action: item.action, payload }, timeout);
     const frame = response.data;
     let result;
     if (!response.ok || !frame) {
@@ -1664,6 +1726,17 @@
       return result;
     }
 
+    if (FILE_WRITE_ACTIONS.has(item.action)) {
+      if (frame.ok === false) {
+        result.status = frame.denied ? "denied" : "error";
+        result.code = null;
+        result.error = frame.message || (frame.denied ? "Denied." : "The change was not applied.");
+        return result;
+      }
+      result.stdout = formatToolResult(item.action, frame);
+      return result;
+    }
+
     result.stdout = formatToolResult(item.action, frame);
     return result;
   }
@@ -1681,6 +1754,19 @@
       const summary =
         `${matches.length} match(es) in ${frame.filesSearched || 0} file(s)` + (frame.truncated ? " · truncated" : "");
       return clip(lines.join("\n\n") || "(no matches)", 32000) + "\n\n" + summary;
+    }
+    if (action === "fs.read") {
+      if (frame.encoding === "binary") return `${frame.path || ""}\nBinary file (${frame.size || 0} bytes); no text preview.`;
+      const range = frame.range ? ` · lines ${frame.range.startLine}-${frame.range.endLine}` : "";
+      const total = Number.isFinite(Number(frame.totalLines)) ? ` of ${frame.totalLines}` : "";
+      const head = `${frame.path || ""}${range}${range ? total : ""}${frame.truncated ? " · truncated, read a narrower range" : ""}`;
+      return clip(`${head}\n${typeof frame.content === "string" ? frame.content : ""}`, 64000);
+    }
+    if (action === "fs.write" || action === "fs.patch") {
+      const bits = [frame.message || (action === "fs.write" ? "Written" : "Patched"), frame.path].filter(Boolean);
+      if (Number.isFinite(Number(frame.replacements))) bits.push(`${frame.replacements} replacement(s)`);
+      if (Number.isFinite(Number(frame.bytes))) bits.push(`${frame.bytes} bytes`);
+      return bits.join(" · ");
     }
     if (action === "fs.tree") {
       const entries = Array.isArray(frame.entries) ? frame.entries : [];

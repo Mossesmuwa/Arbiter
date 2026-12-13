@@ -53,6 +53,7 @@ function loadBackground({ userAgent = 'Mozilla/5.0 (X11; Linux x86_64; rv:130.0)
 ;globalThis.__t = {
   state, DEFAULT_AGENT_PROMPT, LEGACY_AGENT_PROMPT_V1, normalizeSettings, publicSettings,
   renderAgentPrompt, isStockPrompt, defaultRuntime, normalizeRuntime, availableRuntimes,
+  handleSessionRequest,
 };`,
     sandbox,
     { filename: 'background.js' },
@@ -161,4 +162,34 @@ test('extension: a customized prompt is preserved and may use placeholders', () 
   assert.equal(settings.agentPromptTemplate, custom);
   assert.equal(t.renderAgentPrompt(custom), 'Be terse. Use bash on Linux.');
   assert.equal(t.renderAgentPrompt('Keep {{unknown_key}} as written.'), 'Keep {{unknown_key}} as written.');
+});
+
+test('extension: the prompt teaches the file actions and warns about the access mode', () => {
+  const t = loadBackground();
+  connect(t, { platform: 'linux', capabilities: ['bash'], defaultRuntime: 'bash' });
+  const prompt = t.renderAgentPrompt(t.DEFAULT_AGENT_PROMPT);
+  assert.match(prompt, /fs\.read \{path,startLine,endLine,maxBytes\}/);
+  assert.match(prompt, /"action":"fs\.patch","path":"\/home\/me\/project\/app\.js"/);
+  assert.match(prompt, /"action":"fs\.write","path":"\/home\/me\/project\/notes\.txt"/);
+  assert.match(prompt, /a card in Ask mode, refused in Read-only mode, applied directly in Full mode/);
+});
+
+test('extension: file actions reject malformed input before touching the service', async () => {
+  const t = loadBackground();
+  const run = (action, payload) => t.handleSessionRequest({ action, payload }, null);
+
+  assert.match((await run('fs.read', {})).error, /path is required/i);
+  assert.match((await run('fs.write', { path: '/x' })).error, /content/i);
+  assert.match((await run('fs.write', { path: '/x', content: 'a'.repeat(200001) })).error, /too long/i);
+  assert.match((await run('fs.patch', { path: '/x' })).error, /between 1 and 50 edits/i);
+  assert.match((await run('fs.patch', { path: '/x', edits: [] })).error, /between 1 and 50 edits/i);
+  assert.match((await run('fs.patch', { path: '/x', edits: [{ replace: 'y' }] })).error, /"find"/);
+  assert.match((await run('fs.patch', { path: '/x', edits: [{ find: '', replace: 'y' }] })).error, /"find"/);
+  const tooMany = Array.from({ length: 51 }, () => ({ find: 'a', replace: 'b' }));
+  assert.match((await run('fs.patch', { path: '/x', edits: tooMany })).error, /between 1 and 50 edits/i);
+
+  // Valid input gets as far as the (absent) service connection.
+  assert.match((await run('fs.write', { path: '/x', content: 'ok' })).error, /Not connected/);
+  assert.match((await run('fs.patch', { path: '/x', edits: [{ find: 'a', replace: 'b' }] })).error, /Not connected/);
+  assert.match((await run('fs.read', { path: '/x', startLine: 3, endLine: 9 })).error, /Not connected/);
 });
