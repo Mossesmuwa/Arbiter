@@ -3,7 +3,7 @@
 # Usage: bash scripts/linux-smoke.sh        (PORT=8080 to override)
 set -eu
 
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 PORT=${PORT:-17373}
 BASE="http://127.0.0.1:${PORT}"
 DATA_DIR=${ARBITER_HOME:-$HOME/.arbiter}
