@@ -6,7 +6,7 @@
 
 Arbiter connects the AI chat you already use to a real terminal on your own machine — without handing the model the keys. The AI proposes commands in a tagged `arbiter` code block. You see the exact command, working directory, risk level, and reason, then approve or deny it. Arbiter runs it locally and streams the real output back into the conversation.
 
-> **Release status: v0.1.0.** Windows 10/11 is the reference platform and the only one validated end to end on a desktop. A Linux adapter ships as **experimental**; its test matrix (Ubuntu + Windows, Node 20/22) is green in CI, but there is no real-desktop validation yet — see [docs/LINUX.md](docs/LINUX.md). The Firefox extension, Chromium build (Brave/Chrome/Edge), local Node.js service, MCP server, control panel, and per-user installer are included. The Tauri desktop shell in `desktop/` is a scaffold that has **not** been compiled or shipped. See [Roadmap](#roadmap).
+> **Release status: v0.1.0.** Windows 10/11 is the reference platform for desktop integration. **Linux is supported** for the service, MCP server, browser extension and control panel (`bash` is the default runtime, with a per-user installer); desktop helpers such as clipboard and screenshots are best-effort and have not been validated on every desktop — see [docs/LINUX.md](docs/LINUX.md). CI runs the full suite on Ubuntu and Windows (Node 20/22). The Firefox extension, Chromium build (Brave/Chrome/Edge), local Node.js service, MCP server, control panel, and per-user installer are included. The Tauri desktop shell in `desktop/` is a scaffold that has **not** been compiled or shipped. See [Roadmap](#roadmap).
 
 [Quick start](#5-minute-quickstart) · [Install guide](docs/INSTALL.md) · [Linux](docs/LINUX.md) · [Brave/Chrome](docs/BROWSERS.md) · [Architecture](#architecture) · [Security](docs/SECURITY.md) · [Acceptance tests](docs/ACCEPTANCE.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
@@ -106,15 +106,17 @@ The extension renders each run as a result card in the conversation and, when co
 | Area | What you get |
 | --- | --- |
 | **Connection** | Firefox extension and Chromium build (Brave/Chrome/Edge), loopback WebSocket (`ws://127.0.0.1:17373/ws`), token pairing, reconnect logic, origin checks |
-| **Execution** | Windows: PowerShell 5.1/7, `cmd`, Node.js, Python. Linux (experimental): `bash`, Node.js, `python3`, `pwsh`. Streamed stdout/stderr; exit codes; timeouts (1 s–30 min, default 2 min); process-tree cancel |
+| **Execution** | Windows: PowerShell 5.1/7, `cmd`, Node.js, Python. Linux: `bash` (default), Node.js, `python3`, `pwsh`. Streamed stdout/stderr; exit codes; timeouts (1 s–30 min, default 2 min); process-tree cancel |
 | **Approvals** | Per-command approval, approve once or for the exact command this session, deny, 5-minute timeout, native toast notifications, first decision wins |
-| **Safety** | Critical-risk block by default, optional read-only auto-approval, global emergency stop, path sandbox for file tools, secret redaction in persisted logs |
+| **Access modes** | **Ask** (approval card for everything), **Read-only** (only provably read-only actions run), **Full access** (no cards; critical actions still blocked). Enforced by the service for commands, terminals, file changes and system actions — see [docs/ACCESS-MODES.md](docs/ACCESS-MODES.md) |
+| **Safety** | Critical-risk block by default, POSIX- and Windows-aware risk scoring, read-only auto-approval, global emergency stop, path sandbox for file tools, secret redaction in persisted logs |
 | **Terminals** | Persistent sessions (up to 6) for dev servers, REPLs, watchers; stdin write, output replay, stop/restart; 24 h maximum lifetime |
+| **AI file tools** | The AI can read line ranges (`fs.read`), create or overwrite files (`fs.write`) and make exact-match edits (`fs.patch`) directly, so it does not have to shell out to `cat`/`sed`; writes follow the access mode |
 | **Workspace** | Read/list/write/mkdir/move/copy/delete, exact-match patch, regex/literal search, tree, stat, project roots, reveal in the file manager; mutations gated and path-guarded |
 | **Machine** | Process list/kill, listening ports, Git status/diff/log, screenshot (PNG image content over MCP), clipboard read/write, open URL/path, system info; sensitive actions gated |
 | **MCP** | stdio JSON-RPC server (`node src/mcp/mcp-server.js`) exposing execution, files, terminals, and machine tools to MCP clients |
 | **Control panel** | Local web UI at `http://127.0.0.1:17373/` with approvals, live runs, terminals, files, history, settings, and pairing |
-| **Install** | Per-user Inno Setup installer, optional run-at-login, Start Menu shortcut, uninstaller, Firefox XPI, Chromium unpacked build |
+| **Install** | Windows: per-user Inno Setup installer. Linux: `scripts/install.sh` (no root, systemd `--user` or XDG autostart) and `scripts/uninstall.sh`. Cross-platform Firefox XPI and Chromium build via `npm run build:xpi` / `build:chromium` |
 | **Privacy** | Loopback-only service, local data directory, no cloud service, no account |
 
 ## 5-minute quickstart
@@ -134,7 +136,15 @@ npm install
 npm run install:user
 ```
 
-On Linux, use a checkout and run `node src/index.js` (or `npm run start:bg`). There is no Linux installer yet; `bash`, `python3`, and `pwsh` are detected at startup. See [docs/LINUX.md](docs/LINUX.md) before relying on it.
+On Linux, use the per-user installer from a checkout (no root needed):
+
+```bash
+git clone https://github.com/Mossesmuwa/arbiter.git && cd arbiter
+./scripts/install.sh --startup     # installs to ~/.local/share/arbiter, adds the `arbiter` command
+arbiter                            # start the service
+```
+
+`--startup` registers a systemd `--user` unit (or an XDG autostart entry). Use `--dry-run` to preview, and `./scripts/uninstall.sh` to remove it (`--purge` also deletes `~/.arbiter`). You can also run `node src/index.js` or `npm run start:bg` straight from a checkout. `bash`, `python3`, and `pwsh` are detected at startup. See [docs/LINUX.md](docs/LINUX.md).
 
 Start the service if it is not already running:
 
@@ -394,8 +404,10 @@ arbiter/
 | `npm run start:bg` | Start the service in the background |
 | `npm run dev` | Start with `node --watch` |
 | `npm run mcp` | Run the stdio MCP server |
-| `npm test` | Unit tests plus the Windows end-to-end integration test |
+| `npm run check` | Syntax-check every JavaScript file (`node --check`) |
+| `npm test` | Unit tests plus the end-to-end integration tests |
 | `npm run test:acceptance` | Standalone acceptance runner with PASS/FAIL output |
+| `npm run build:extension` | Build the Firefox XPI and Chromium package (any OS, no PowerShell) |
 | `npm run build:xpi` | Build `dist/arbiter-extension.xpi` (Firefox) |
 | `npm run build:chromium` | Stage `dist/chromium/` + `dist/arbiter-chromium.zip` (Brave/Chrome/Edge) |
 | `npm run build:installer` | Build the installer (`scripts/build-installer.ps1`) |
@@ -523,7 +535,8 @@ Arbiter writes PowerShell scripts with a UTF-8 BOM and sets console/output encod
 
 No dates or commitments; these are directions, not shipped features.
 
-- **Linux:** the adapter is in place but experimental; validate it on GNOME, KDE, and Wayland desktops, and add Linux installers. macOS is still unstarted.
+- **Linux:** the service, installer and extension are in place; validate clipboard, screenshot and notification helpers on more GNOME, KDE, and Wayland desktops, and add distro packages. macOS is still unstarted.
+- **Access modes for MCP and the runner:** let them honor a configured default access mode instead of always asking.
 - **Desktop shell:** finish and build the Tauri app, with signed NSIS/MSI bundles and tray-first UX.
 - **Terminal depth:** richer control-panel terminal UX and, eventually, a ConPTY-backed session implementation.
 - **Chat coverage:** more first-class site adapters and more resilient generic detection; Abliterator.ai remains the primary target.

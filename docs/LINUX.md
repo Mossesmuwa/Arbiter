@@ -1,12 +1,37 @@
 # Linux support
 
-**Status: experimental; CI-tested, not yet validated on real desktops.**
+**Status: supported for the service, MCP, extension and control panel; desktop
+helpers (clipboard, screenshot, notifications) are best-effort.**
 
-Linux is exercised by GitHub Actions on `ubuntu-latest` (Node 20 and 22); the
-matrix was green at commit `bf71574` on 2026-12-13. Locally the adapter tests
-skip on non-Linux hosts. Windows remains the reference implementation. Treat
-Linux as suitable for headless/protocol use until someone validates it on real
-GNOME, KDE, and Wayland desktops.
+Linux is exercised by GitHub Actions on `ubuntu-latest` (Node 20 and 22) and the
+whole suite, including the end-to-end access-mode tests, runs against the real
+`bash` runtime. Windows remains the reference implementation for desktop
+integration; the command, file, approval and risk engines behave the same on
+both platforms.
+
+## Install
+
+```bash
+git clone https://github.com/Mossesmuwa/arbiter.git
+cd arbiter
+./scripts/install.sh --startup      # per-user install, no root needed
+arbiter                              # or: arbiter --help
+```
+
+`scripts/install.sh` installs into `~/.local/share/arbiter`, writes a launcher
+to `~/.local/bin/arbiter`, builds the extension and (with `--startup`) registers
+a systemd `--user` unit, or an XDG autostart entry when systemd is not running.
+Useful flags: `--dry-run`, `--no-start`, `--no-deps`, `--prefix DIR`,
+`--bin-dir DIR`. It refuses to run as root unless you pass `--allow-root`.
+Remove it again with `./scripts/uninstall.sh` (`--purge` also deletes
+`~/.arbiter`).
+
+Build only the browser extension, on any OS, with no PowerShell:
+
+```bash
+npm run build:xpi          # Firefox  -> dist/arbiter-extension.xpi
+npm run build:chromium     # Chromium -> dist/chromium/ and dist/arbiter-chromium.zip
+```
 
 ## Supported
 
@@ -28,8 +53,15 @@ GNOME, KDE, and Wayland desktops.
   systemd `--user` unit when the machine is booted with systemd. Enabling and
   disabling are idempotent and write atomically; an unsupported environment
   returns an explicit `{ supported: false, message }`.
-- MCP and WebSocket callers can run Linux commands by passing
-  `runtime: "bash"` explicitly.
+- `bash` is the default runtime on Linux. The service announces it in
+  `hello.ok` as `defaultRuntime`; the extension, control panel and MCP server
+  use it automatically, so a plain command needs no explicit `runtime`.
+- The extension's agent prompt is rendered per platform: Linux paths
+  (`~/projects/app`), `bash` examples and the runtimes actually installed.
+- Risk scoring understands POSIX: `rm -rf /`, `mkfs`, `dd of=/dev/…`, fork bombs,
+  `curl | sh`, `systemctl`, `iptables`, user management and credential paths.
+  Command and process substitution (`$(…)`, backticks, `<(…)`) is never treated
+  as read-only, so it cannot sneak past Read-only access mode.
 
 ## Best-effort (depends on the session and installed tools)
 
@@ -50,9 +82,6 @@ GNOME, KDE, and Wayland desktops.
 - Desktop features (clipboard, screenshot, open, notifications) are untested on
   real desktops. Missing display servers or portal permissions surface as
   structured failures.
-- The Firefox extension and control panel still default their runtime pickers
-  to PowerShell and do not list `bash`. Linux use is currently through MCP or
-  the WebSocket protocol with an explicit shell runtime.
 - Startup entries are only exercised on login; `systemd --user` additionally
   needs a running user manager (or lingering) to start the service.
 

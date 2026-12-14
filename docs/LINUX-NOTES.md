@@ -49,7 +49,8 @@ Fail-closed guards for otherwise read-only tools (`hasWriteFlags()` and
 | Pattern | Result |
 | --- | --- |
 | any `>` in a segment (redirect) | not read-only |
-| leading `&` or `$(` | not read-only |
+| leading `&`, or `$(…)`, backticks, `<(…)`, `>(…)` anywhere | not read-only |
+| `uniq IN OUT` (two operands), `git --ext-diff`/`-O`, `file -C` | not read-only |
 | `--output` anywhere | not read-only |
 | `find -delete`, `-exec`, `-execdir`, `-ok`, `-okdir`, `-fprint`, `-fprintf`, `-fls` | not read-only |
 | `sort -o`, `tree -o` | not read-only |

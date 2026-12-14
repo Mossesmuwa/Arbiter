@@ -4,6 +4,24 @@ All notable changes to Arbiter are documented here. The format is based on [Keep
 
 ## Unreleased
 
+### Added
+
+- **Linux is first-class.** `bash` is the default runtime on Linux (`powershell` on Windows), announced by the service as `defaultRuntime` and used by the extension, control panel and MCP server. The extension's agent prompt is rendered per platform with the right paths, shell and examples.
+- `scripts/install.sh` and `scripts/uninstall.sh`: a per-user Linux installer (no root) with systemd `--user` or XDG autostart, a launcher on `PATH`, `--dry-run`, and an uninstaller that keeps `~/.arbiter` unless `--purge` is given.
+- Cross-platform extension build (`scripts/build-extension.js`): `npm run build:extension`, `build:xpi` and `build:chromium` now work on Linux and macOS without PowerShell and produce deterministic archives.
+- AI file actions: `fs.read` (line ranges), `fs.write` and `fs.patch`, so the AI can edit files directly instead of shelling out. Writes follow the access mode.
+- `docs/ACCESS-MODES.md`, `npm run check` (syntax check for every JavaScript file) and a CI pipeline that also lints the shell scripts with ShellCheck and builds the extension package.
+
+### Fixed
+
+- **Access modes now apply to everything.** Full access and Read-only previously affected only commands, so file changes and system actions still showed approval cards in Full access. The service now applies the mode to commands, terminals, file operations and system actions; unknown or missing modes fall back to Ask.
+- Test helpers no longer assume PowerShell when running `bash`, and the privilege test accounts for running as root.
+
+### Security
+
+- Read-only mode could be bypassed with command or process substitution (`$(…)`, backticks, `<(…)`) and a few write-capable flags (`uniq IN OUT`, `git --ext-diff`, `file -C`). These are now treated as not read-only.
+- Much stronger POSIX risk detection: `rm -rf /` variants, `mkfs`/`wipefs`/`dd of=/dev/…`, fork bombs, `curl | sh`, shutdown/reboot, firewall flushes and writes to `/etc/passwd`/`sudoers` are critical; service, user, package, cron, mount and credential-path operations are high risk.
+
 ### Improved
 
 - Risk scoring now catches short PowerShell encoded-command attempts, common nested-shell wrappers, and `cmd` deletes aimed at Windows system directories.
