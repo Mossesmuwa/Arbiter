@@ -217,7 +217,7 @@ export class ExecutionEngine extends EventEmitter {
     }
     // Access modes apply to every action that asks for approval, not only to
     // commands: file changes and system actions follow the same rules.
-    const access = normalizeAccess(payload.access);
+    const access = normalizeAccess(payload.access, this.config.defaultAccess);
     if (access === 'read' && !isReadOnlyAllowed(payload.risk)) {
       // Read-only mode refuses anything that is not provably read-only before
       // it can reach an approval card.
@@ -306,7 +306,7 @@ export class ExecutionEngine extends EventEmitter {
     if (runtime !== 'http' && !this.platform.capabilities.includes(runtime)) {
       return deny('invalid', `${RUNTIME_LABEL[runtime] || runtime} is not available on this machine`);
     }
-    const access = normalizeAccess(input.access);
+    const access = normalizeAccess(input.access, this.config.defaultAccess);
 
     const rawCommand = typeof input.command === 'string' ? input.command.trim() : '';
     let command = rawCommand;

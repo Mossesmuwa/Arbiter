@@ -16,6 +16,11 @@ export function defaultDataDir() {
   return process.env.ARBITER_HOME || path.join(os.homedir(), '.arbiter');
 }
 
+function normalizeDefaultAccess(value) {
+  const mode = String(value ?? '').trim().toLowerCase();
+  return mode === 'read' || mode === 'full' ? mode : 'ask';
+}
+
 const DEFAULTS = Object.freeze({
   version: 1,
   port: 17373,
@@ -24,6 +29,7 @@ const DEFAULTS = Object.freeze({
   allowedRoots: [],
   projects: [],
   autoApproveReadOnly: false,
+  defaultAccess: 'ask',
   blockCritical: true,
   redactAudit: true,
   notifications: true,
@@ -252,6 +258,7 @@ export class Config {
       allowedRoots: normalizeRoots(merged.allowedRoots),
       projects: normalizeProjects(merged.projects),
       autoApproveReadOnly: Boolean(merged.autoApproveReadOnly),
+      defaultAccess: normalizeDefaultAccess(merged.defaultAccess),
       blockCritical: merged.blockCritical !== false,
       redactAudit: merged.redactAudit !== false,
       notifications: Boolean(merged.notifications),
@@ -296,6 +303,7 @@ export class Config {
   get allowedRoots() { return this.data.allowedRoots; }
   get projects() { return this.data.projects; }
   get autoApproveReadOnly() { return this.data.autoApproveReadOnly; }
+  get defaultAccess() { return this.data.defaultAccess; }
   get blockCritical() { return this.data.blockCritical; }
   get redactAudit() { return this.data.redactAudit; }
   get notifications() { return this.overrides.notifications ?? this.data.notifications; }
@@ -345,6 +353,7 @@ export class Config {
       allowedRoots: this.data.allowedRoots.slice(),
       projects: this.data.projects.map((p) => ({ ...p })),
       autoApproveReadOnly: this.data.autoApproveReadOnly,
+      defaultAccess: this.data.defaultAccess,
       blockCritical: this.data.blockCritical,
       redactAudit: this.data.redactAudit,
       notifications: this.data.notifications,
@@ -382,6 +391,10 @@ export class Config {
     }
     if (patch.autoApproveReadOnly !== undefined) {
       next.autoApproveReadOnly = Boolean(patch.autoApproveReadOnly);
+      changed = true;
+    }
+    if (patch.defaultAccess !== undefined) {
+      next.defaultAccess = normalizeDefaultAccess(patch.defaultAccess);
       changed = true;
     }
     if (patch.blockCritical !== undefined) {

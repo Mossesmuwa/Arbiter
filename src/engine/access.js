@@ -8,8 +8,19 @@ export const ACCESS_MODES = new Set(['ask', 'read', 'full']);
 
 export const READ_ONLY_MESSAGE = 'Read-only mode blocks commands that can change your PC.';
 
-export function normalizeAccess(value) {
-  const mode = String(value ?? '').trim().toLowerCase();
+/**
+ * Turn whatever a client sent into a valid mode.
+ *
+ * A request that names no mode at all (MCP clients, the runner, scripts) gets
+ * `fallback`, which is the owner's configured default. A request that names an
+ * unknown mode is always "ask": a typo must never widen access.
+ */
+export function normalizeAccess(value, fallback = 'ask') {
+  if (value === undefined || value === null || value === '') {
+    const mode = String(fallback ?? '').trim().toLowerCase();
+    return ACCESS_MODES.has(mode) ? mode : 'ask';
+  }
+  const mode = String(value).trim().toLowerCase();
   return ACCESS_MODES.has(mode) ? mode : 'ask';
 }
 

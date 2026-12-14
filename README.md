@@ -536,7 +536,6 @@ Arbiter writes PowerShell scripts with a UTF-8 BOM and sets console/output encod
 No dates or commitments; these are directions, not shipped features.
 
 - **Linux:** the service, installer and extension are in place; validate clipboard, screenshot and notification helpers on more GNOME, KDE, and Wayland desktops, and add distro packages. macOS is still unstarted.
-- **Access modes for MCP and the runner:** let them honor a configured default access mode instead of always asking.
 - **Desktop shell:** finish and build the Tauri app, with signed NSIS/MSI bundles and tray-first UX.
 - **Terminal depth:** richer control-panel terminal UX and, eventually, a ConPTY-backed session implementation.
 - **Chat coverage:** more first-class site adapters and more resilient generic detection; Abliterator.ai remains the primary target.

@@ -10,6 +10,7 @@ All notable changes to Arbiter are documented here. The format is based on [Keep
 - `scripts/install.sh` and `scripts/uninstall.sh`: a per-user Linux installer (no root) with systemd `--user` or XDG autostart, a launcher on `PATH`, `--dry-run`, and an uninstaller that keeps `~/.arbiter` unless `--purge` is given.
 - Cross-platform extension build (`scripts/build-extension.js`): `npm run build:extension`, `build:xpi` and `build:chromium` now work on Linux and macOS without PowerShell and produce deterministic archives.
 - AI file actions: `fs.read` (line ranges), `fs.write` and `fs.patch`, so the AI can edit files directly instead of shelling out. Writes follow the access mode.
+- `defaultAccess` setting (`ask` by default, also in the control panel) for MCP clients and scripts that send no access mode; an explicit mode always wins and an invalid one is always Ask.
 - `docs/ACCESS-MODES.md`, `npm run check` (syntax check for every JavaScript file) and a CI pipeline that also lints the shell scripts with ShellCheck and builds the extension package.
 
 ### Fixed

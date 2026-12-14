@@ -45,5 +45,14 @@ extension only chooses and sends it, so a compromised page cannot widen it:
 the mode is part of the request, and the loopback service is the only place that
 turns it into a decision.
 
-MCP and the runner CLI do not send an access mode, so they always behave as
-**Ask**.
+## Default for clients that send no mode
+
+MCP clients, the runner CLI and scripts do not send an access mode. They follow
+the service's `defaultAccess` setting, which is **Ask** unless you change it:
+set it in the control panel (Settings → Execution policy → *Default access for
+MCP and scripts*) or put `"defaultAccess": "read"` / `"full"` in
+`~/.arbiter/config.json`. A request that names a mode always uses that mode, and
+an unrecognised mode is always Ask, so a typo can never widen access. Setting
+the default to Full access means any paired client that sends no mode runs
+without approval cards (critical actions stay blocked), so only do that on a
+machine and with clients you trust.

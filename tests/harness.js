@@ -55,6 +55,7 @@ export async function startService({
   allowedRoots = [],
   autoApproveReadOnly = false,
   token = null,
+  config = {},
 } = {}) {
   const baseDir = makeTempDir(name);
   const workspace = path.join(baseDir, 'workspace');
@@ -71,6 +72,7 @@ export async function startService({
       autoApproveReadOnly,
       notifications: false,
       maxConcurrent: 4,
+      ...config,
     }, null, 2),
     'utf8',
   );

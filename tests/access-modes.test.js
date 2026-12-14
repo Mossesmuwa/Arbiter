@@ -221,3 +221,30 @@ test('full access still refuses to touch paths outside the allowed roots', async
   assert.equal(attempt.approvals.length, 0);
   assert.ok(!fs.existsSync(outside), 'a write outside the allowed roots must never happen');
 });
+
+
+test('default access: a request with no mode follows the configured default', async (t) => {
+  const svc = await startService({ name: 'access-default', config: { defaultAccess: 'full' } });
+  const c = new TestClient(svc.url, svc.token);
+  t.after(async () => { c.close(); await svc.stop(); svc.cleanup(); });
+  await c.connect('extension', 'default access tests');
+
+  async function run(access) {
+    const requestId = randomUUID();
+    const from = c.messages.length;
+    c.send({
+      type: 'exec.request', requestId, runtime: RUNTIME, command: MUTATING_COMMAND,
+      cwd: svc.workspace, timeoutMs: 20_000, ...(access === undefined ? {} : { access }),
+    });
+    const first = await c.waitFor(
+      (m) => m.requestId === requestId && ['exec.exit', 'exec.denied', 'exec.error', 'approval.request'].includes(m.type),
+      { from, label: `default access (${String(access)})`, timeoutMs: 30_000 },
+    );
+    return first.type;
+  }
+
+  assert.equal(await run(undefined), 'exec.exit', 'no mode -> configured default (full) runs without a card');
+  fs.rmSync(path.join(svc.workspace, 'made.txt'), { force: true });
+  assert.equal(await run('ask'), 'approval.request', 'an explicit mode is never overridden by the default');
+  assert.equal(await run('bogus'), 'approval.request', 'an invalid mode is always Ask, never the default');
+});

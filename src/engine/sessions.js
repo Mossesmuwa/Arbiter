@@ -124,7 +124,7 @@ export class SessionManager extends EventEmitter {
     if (!this.platform.capabilities.includes(runtime)) {
       return deny('invalid', `${this.label(runtime)} is not available on this machine`);
     }
-    const access = normalizeAccess(input.access);
+    const access = normalizeAccess(input.access, this.config.defaultAccess);
     const command = typeof input.command === 'string' ? input.command.trim() : '';
     if (!command) return deny('invalid', 'Command is empty');
     if (command.length > MAX_COMMAND_LENGTH) {

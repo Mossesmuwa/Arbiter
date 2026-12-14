@@ -39,6 +39,7 @@ const VIEW_BUILDERS = {
 };
 const DEFAULT_CONFIG = {
   autoApproveReadOnly: false,
+  defaultAccess: "ask",
   allowedRoots: [],
   projects: [],
   notifications: true,
@@ -497,6 +498,7 @@ function normalizeConfig(raw) {
   const source = isObject(raw) ? raw : {};
   return {
     autoApproveReadOnly: Boolean(source.autoApproveReadOnly ?? DEFAULT_CONFIG.autoApproveReadOnly),
+    defaultAccess: ["ask", "read", "full"].includes(source.defaultAccess) ? source.defaultAccess : DEFAULT_CONFIG.defaultAccess,
     allowedRoots: asArray(source.allowedRoots).filter((item) => typeof item === "string" && item.trim()).map((item) => item.trim()),
     projects: asArray(source.projects).filter((item) => isObject(item) && typeof item.path === "string" && item.path.trim()).map((item) => ({
       name: toText(item.name, basename(item.path)),

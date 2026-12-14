@@ -444,7 +444,7 @@ export function createWsServer({ server, config, engine, files, system, adapter,
     const source = { ...safeSource(message.source), client: client.role };
     // The access mode the client is in (ask / read / full) decides whether this
     // action needs an approval card, exactly as it does for commands.
-    const access = normalizeAccess(message.access);
+    const access = normalizeAccess(message.access, config.defaultAccess);
     try {
       switch (message.type) {
         case 'fs.list': {
@@ -570,7 +570,7 @@ export function createWsServer({ server, config, engine, files, system, adapter,
     const source = { ...safeSource(message.source), client: client.role };
     // The access mode the client is in (ask / read / full) decides whether this
     // action needs an approval card, exactly as it does for commands.
-    const access = normalizeAccess(message.access);
+    const access = normalizeAccess(message.access, config.defaultAccess);
     if (!system) {
       send(client.ws, { type: 'system.error', opId, code: 'unavailable', message: 'System service unavailable' });
       return;
