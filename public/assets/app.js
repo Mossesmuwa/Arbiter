@@ -2538,6 +2538,7 @@ function bindStaticEvents() {
   document.getElementById("reset-btn")?.addEventListener("click", () => resetEmergency());
   document.getElementById("banner-reset-btn")?.addEventListener("click", () => resetEmergency());
   document.getElementById("shortcuts-btn")?.addEventListener("click", () => openShortcutHelp());
+  setupRailToggle();
   document.getElementById("link-retry-btn")?.addEventListener("click", () => {
     if (!socket) {
       boot();
@@ -2581,3 +2582,29 @@ function init() {
 
 init();
 
+
+
+/* ---------- Collapsible sidebar ---------- */
+
+function setupRailToggle() {
+  const frame = document.getElementById("app-frame");
+  const toggle = document.getElementById("rail-toggle");
+  if (!frame || !toggle) return;
+  const KEY = "arbiter.panel.rail";
+  const apply = (collapsed) => {
+    frame.dataset.rail = collapsed ? "true" : "false";
+    toggle.setAttribute("aria-pressed", String(collapsed));
+    const label = collapsed ? "Expand sidebar" : "Collapse sidebar";
+    toggle.setAttribute("aria-label", label);
+    toggle.title = label;
+  };
+  let saved = false;
+  try { saved = window.localStorage.getItem(KEY) === "1"; } catch { /* storage can be blocked */ }
+  apply(saved);
+  document.querySelectorAll(".nav-item[aria-label]").forEach((item) => { item.title = item.getAttribute("aria-label"); });
+  toggle.addEventListener("click", () => {
+    const next = frame.dataset.rail !== "true";
+    apply(next);
+    try { window.localStorage.setItem(KEY, next ? "1" : "0"); } catch { /* ignore */ }
+  });
+}

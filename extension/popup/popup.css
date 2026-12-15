@@ -19,19 +19,20 @@
 }
 
 :root {
-  --bg: #07090b;
-  --surface: #0d1117;
-  --surface-2: #111820;
-  --surface-3: #151d25;
+  --bg: #0a0a0c;
+  --surface: #111114;
+  --surface-2: #16161a;
+  --surface-3: #1c1c21;
   --line: rgba(255, 255, 255, 0.08);
   --line-strong: rgba(255, 255, 255, 0.14);
-  --text: #e8ede9;
-  --muted: #9aa6a0;
-  --faint: #84908a;
-  --lime: #f4b35e;
-  --lime-ink: #1a1209;
-  --cyan: #8ecac4;
-  --amber: #e9c36b;
+  --text: #f3f1ed;
+  --muted: #9a9790;
+  --faint: #8a8780;
+  --lime: #ffb43b;
+  --lime-ink: #1b1100;
+  --ok: #6bd49f;
+  --cyan: #78d3c4;
+  --amber: #f0cf7a;
   --red: #ff6b6b;
   --sans: "Archivo", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
   --display: "Archivo", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
@@ -122,7 +123,7 @@ code,
   gap: 9px;
   padding: 11px 12px 10px;
   border-bottom: 1px solid var(--line);
-  background: #090c0f;
+  background: #0a0a0c;
 }
 
 .mark {
@@ -136,11 +137,11 @@ code,
   font-size: 12px;
   font-weight: 700;
   letter-spacing: -0.5px;
-  color: #0a0f04;
-  background: #c6ff4a;
+  color: #1b1100;
+  background: var(--lime);
 }
 
-.mark .cursor { color: #0d4d43; }
+.mark .cursor { color: #1b1100; }
 
 .brand-copy {
   flex: 1;
@@ -191,12 +192,12 @@ code,
 
 .dot[data-conn="connected"] {
   background: var(--lime);
-  box-shadow: 0 0 0 3px rgba(244, 179, 94, 0.16);
+  box-shadow: 0 0 0 3px rgba(255, 180, 59, 0.16);
 }
 
 .dot[data-conn="connecting"] {
   background: var(--cyan);
-  box-shadow: 0 0 0 3px rgba(142, 202, 196, 0.14);
+  box-shadow: 0 0 0 3px rgba(120, 211, 196, 0.14);
   animation: pulse 1.3s ease-in-out infinite;
 }
 
@@ -301,7 +302,7 @@ code,
 }
 
 .activation-toggle[aria-checked="true"] {
-  border-color: rgba(244, 179, 94, 0.6);
+  border-color: rgba(255, 180, 59, 0.6);
   background: var(--lime);
 }
 
@@ -373,7 +374,7 @@ input[type="number"] {
   padding: 0 8px;
   border-radius: 7px;
   border: 1px solid var(--line-strong);
-  background: #06090c;
+  background: #060608;
   color: var(--text);
   font-size: 11.5px;
   font-family: var(--mono);
@@ -389,8 +390,8 @@ input[type="number"] {
 }
 
 input:focus-visible {
-  border-color: rgba(244, 179, 94, 0.55);
-  box-shadow: 0 0 0 3px rgba(244, 179, 94, 0.12);
+  border-color: rgba(255, 180, 59, 0.55);
+  box-shadow: 0 0 0 3px rgba(255, 180, 59, 0.12);
 }
 
 /* Buttons */
@@ -429,13 +430,13 @@ input:focus-visible {
 
 .btn.primary {
   background: var(--lime);
-  border-color: rgba(244, 179, 94, 0.6);
+  border-color: rgba(255, 180, 59, 0.6);
   color: var(--lime-ink);
 }
 
 .btn.primary:hover {
-  background: #ffd08d;
-  border-color: #ffe0af;
+  background: #ffc258;
+  border-color: transparent;
 }
 
 .btn.ghost {
@@ -486,8 +487,8 @@ input:focus-visible {
 /* Pairing */
 
 .pair-card {
-  border-color: rgba(142, 202, 196, 0.24);
-  background: #0b1416;
+  border-color: rgba(120, 211, 196, 0.24);
+  background: #0c1211;
 }
 
 .pair-head {
@@ -505,8 +506,8 @@ input:focus-visible {
   width: 28px;
   height: 28px;
   border-radius: 8px;
-  border: 1px solid rgba(142, 202, 196, 0.26);
-  background: rgba(142, 202, 196, 0.09);
+  border: 1px solid rgba(120, 211, 196, 0.26);
+  background: rgba(120, 211, 196, 0.09);
   color: var(--cyan);
 }
 
@@ -551,7 +552,7 @@ input:focus-visible {
 
 .offline-card {
   border-color: rgba(245, 196, 81, 0.26);
-  background: #12100a;
+  background: #15110a;
 }
 
 .offline-head {
@@ -705,7 +706,7 @@ input:focus-visible {
 
 .approval {
   border-color: rgba(245, 196, 81, 0.28);
-  background: #12100a;
+  background: #15110a;
   box-shadow: inset 3px 0 0 rgba(245, 196, 81, 0.6);
 }
 
@@ -741,8 +742,8 @@ input:focus-visible {
 
 .risk[data-level="low"] {
   color: #9df5e4;
-  background: rgba(142, 202, 196, 0.09);
-  border-color: rgba(142, 202, 196, 0.22);
+  background: rgba(120, 211, 196, 0.09);
+  border-color: rgba(120, 211, 196, 0.22);
 }
 
 .risk[data-level="medium"] {
@@ -775,7 +776,7 @@ pre.cmd {
   padding: 6px 7px;
   border-radius: 6px;
   border: 1px solid var(--line);
-  background: #06090c;
+  background: #060608;
   color: #dce6dc;
   font-family: var(--mono);
   font-size: 10px;
@@ -816,8 +817,8 @@ pre.cmd {
 
 .chip.cyan {
   color: #b6fff2;
-  background: rgba(142, 202, 196, 0.08);
-  border-color: rgba(142, 202, 196, 0.22);
+  background: rgba(120, 211, 196, 0.08);
+  border-color: rgba(120, 211, 196, 0.22);
 }
 
 .reason {
@@ -849,7 +850,7 @@ pre.cmd {
 /* Run card */
 
 .run {
-  border-color: rgba(244, 179, 94, 0.18);
+  border-color: rgba(255, 180, 59, 0.18);
   background: var(--surface);
 }
 
@@ -896,8 +897,8 @@ pre.cmd {
 .status[data-status="running"],
 .status[data-status="approved"] {
   color: #ffe2b6;
-  background: rgba(244, 179, 94, 0.08);
-  border-color: rgba(244, 179, 94, 0.2);
+  background: rgba(255, 180, 59, 0.08);
+  border-color: rgba(255, 180, 59, 0.2);
 }
 
 .status[data-status="running"]::before {
@@ -964,7 +965,7 @@ pre.cmd {
   margin-bottom: 2px;
   border-radius: 8px;
   border: 1px solid var(--line-strong);
-  background: #06090c;
+  background: #060608;
   font-family: var(--mono);
   font-size: 12px;
   color: var(--lime);
@@ -1011,7 +1012,7 @@ pre.cmd {
   gap: 7px;
   padding: 8px 12px;
   border-top: 1px solid var(--line);
-  background: #090c0f;
+  background: #0a0a0c;
 }
 
 .foot-link {
@@ -1058,7 +1059,7 @@ pre.cmd {
 }
 
 .toast.success {
-  border-color: rgba(244, 179, 94, 0.45);
+  border-color: rgba(255, 180, 59, 0.45);
   color: #ffe2b6;
 }
 
@@ -1068,7 +1069,7 @@ pre.cmd {
 }
 
 .toast.info {
-  border-color: rgba(142, 202, 196, 0.45);
+  border-color: rgba(120, 211, 196, 0.45);
   color: #b6fff2;
 }
 
@@ -1112,3 +1113,10 @@ pre.cmd {
     transition-duration: 0.001ms !important;
   }
 }
+
+/* Motion */
+@keyframes popup-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+body > * { animation: popup-rise 320ms cubic-bezier(0.22, 1, 0.36, 1) both; }
+button { transition: background 140ms ease, border-color 140ms ease, color 140ms ease, transform 160ms cubic-bezier(0.34, 1.56, 0.64, 1); }
+button:active:not(:disabled) { transform: scale(0.97); }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; } }

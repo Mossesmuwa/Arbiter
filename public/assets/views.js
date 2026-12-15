@@ -22,7 +22,7 @@ import {
   statusTone,
   titleCase,
 } from "./format.js";
-import { emptyState, notice } from "./ui.js";
+import { emptyState, notice, copyText } from "./ui.js";
 
 /* ---------- Shared view pieces ---------- */
 
@@ -526,12 +526,26 @@ function renderApprovalCard(ctx, approval) {
       h("span", { class: "approval-time", text: created ? formatRelative(created) : "just now", title: created ? formatTime(created, { date: true }) : "" }),
     ),
     h("div", { class: "approval-body" },
-      h("pre", { class: "cmd-block", text: targetText }),
+      h("div", { class: "cmd-wrap" },
+        h("pre", { class: "cmd-block", text: targetText }),
+        h("button", {
+          type: "button",
+          class: "cmd-copy",
+          title: "Copy to clipboard",
+          "aria-label": isExec ? "Copy command" : "Copy path",
+          onClick: (event) => {
+            const button = event.currentTarget;
+            copyText(targetText, { label: isExec ? "Command copied" : "Path copied" });
+            button.classList.add("is-done");
+            setTimeout(() => button.classList.remove("is-done"), 1200);
+          },
+        }, icon("copy", { size: 13 })),
+      ),
       isExec && approval.runtime ? h("div", { class: "approval-badges" }, h("span", { class: "chip chip-cyan", text: runtimeLabel(approval.runtime) })) : null,
       h("div", { class: "approval-meta" },
         isExec ? metaField("Working directory", toText(approval.cwd, "Default root")) : null,
         metaField("Requester", site),
-        metaField("Reason", toText(approval.reason, "No reason provided"), { wrap: true, mono: false }),
+        approval.reason ? metaField("Reason", toText(approval.reason), { wrap: true, mono: false }) : null,
         approval.bytes !== null && approval.bytes !== undefined ? metaField("Bytes", formatBytes(approval.bytes)) : null,
         approval.targetPath && approval.kind !== "file_move" ? metaField("Target", toText(approval.targetPath)) : null,
         approval.approvalId ? metaField("Approval ID", shortId(approval.approvalId, 14)) : null,

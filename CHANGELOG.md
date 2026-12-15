@@ -13,6 +13,13 @@ All notable changes to Arbiter are documented here. The format is based on [Keep
 - `defaultAccess` setting (`ask` by default, also in the control panel) for MCP clients and scripts that send no access mode; an explicit mode always wins and an invalid one is always Ask.
 - `docs/ACCESS-MODES.md`, `npm run check` (syntax check for every JavaScript file) and a CI pipeline that also lints the shell scripts with ShellCheck and builds the extension package.
 
+### Changed
+
+- **New look across the control panel, in-page HUD, popup and settings page.** One graphite-and-signal-amber palette with mint for success, flat surfaces instead of glass and glow, solid buttons, monospace path-style headings, and purposeful motion (staggered page entrances, spring-in approval cards and toasts, a sweep bar and live caret on running commands). All motion respects `prefers-reduced-motion`.
+- Control panel: collapsible sidebar (icon rail, remembered), copy button on every command block, and empty "Reason" rows are hidden.
+- HUD activity list: collapsible command cards that auto-collapse after a clean exit with a one-line summary (exit code, time, line count), live elapsed time while running, search and Running/Failed filters, "Clear finished", Copy/Expand output buttons, and a pulsing pill while commands run.
+- Extension popup and settings text is platform-neutral (desktop notification, `~/.arbiter/config.json` on Linux).
+
 ### Fixed
 
 - **Access modes now apply to everything.** Full access and Read-only previously affected only commands, so file changes and system actions still showed approval cards in Full access. The service now applies the mode to commands, terminals, file operations and system actions; unknown or missing modes fall back to Ask.

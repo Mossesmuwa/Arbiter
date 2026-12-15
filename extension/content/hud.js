@@ -35,16 +35,30 @@
     button { cursor: pointer; }
     [hidden] { display: none !important; }
 
+    .root {
+      --line: rgba(255, 255, 255, 0.08);
+      --line-strong: rgba(255, 255, 255, 0.14);
+      --text: #f3f1ed;
+      --muted: #9a9790;
+      --faint: #8a8780;
+      --lime: #ffb43b;
+      --ok: #6bd49f;
+      --cyan: #78d3c4;
+      --amber: #f0cf7a;
+      --red: #ff6b6b;
+      --mono: "JetBrains Mono", "Cascadia Code", ui-monospace, "SFMono-Regular", Consolas, monospace;
+    }
     .panel {
-      --bg: #121820;
+      --bg: #141417;
       --bg-2: #0b0f14;
       --line: rgba(255, 255, 255, 0.08);
       --line-strong: rgba(255, 255, 255, 0.14);
       --text: #e8ede9;
       --muted: #9aa6a0;
       --faint: #84908a;
-      --lime: #f4b35e;
-      --cyan: #8ecac4;
+      --lime: #ffb43b;
+      --ok: #6bd49f;
+      --cyan: #78d3c4;
       --amber: #e9c36b;
       --red: #ff6b6b;
       --mono: "JetBrains Mono", "Cascadia Code", ui-monospace, "SFMono-Regular", Consolas, monospace;
@@ -54,13 +68,12 @@
       overflow: hidden;
       border-radius: 14px;
       border: 1px solid var(--line);
-      background: rgba(11, 15, 20, 0.97);
+      background: #0e0e11;
       box-shadow:
         0 24px 64px rgba(0, 0, 0, 0.55),
         0 2px 10px rgba(0, 0, 0, 0.35),
         inset 0 1px 0 rgba(255, 255, 255, 0.05);
-      backdrop-filter: blur(22px) saturate(125%);
-      animation: panel-in 220ms cubic-bezier(0.22, 1, 0.36, 1);
+      animation: panel-in 320ms cubic-bezier(0.34, 1.56, 0.64, 1);
     }
     @keyframes panel-in {
       from { opacity: 0; transform: translateY(-6px) scale(0.985); }
@@ -88,12 +101,12 @@
       font-size: 13px;
       font-weight: 700;
       letter-spacing: -0.5px;
-      color: #0a0f04;
-      background: #c6ff4a;
+      color: #1b1100;
+      background: var(--lime);
       padding: 4px 7px;
       border-radius: 6px;
     }
-    .mark .cursor { color: #0d4d43; }
+    .mark .cursor { color: #1b1100; animation: caret 1s steps(1) infinite; }
     .titles { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
     .name {
       font-size: 13px;
@@ -120,12 +133,12 @@
       flex: none;
     }
     .dot[data-conn="connected"] {
-      background: var(--lime);
-      box-shadow: 0 0 0 3px rgba(244, 179, 94, 0.13), 0 0 9px rgba(244, 179, 94, 0.55);
+      background: var(--ok);
+      box-shadow: 0 0 0 3px rgba(107, 212, 159, 0.13), 0 0 9px rgba(107, 212, 159, 0.55);
     }
     .dot[data-conn="connecting"] {
       background: var(--cyan);
-      box-shadow: 0 0 0 3px rgba(142, 202, 196, 0.12);
+      box-shadow: 0 0 0 3px rgba(120, 211, 196, 0.12);
       animation: pulse 1.3s ease-in-out infinite;
     }
     .dot[data-conn="error"] {
@@ -226,8 +239,8 @@
       background: rgba(255, 255, 255, 0.032);
     }
     .agent-row.on {
-      border-color: rgba(244, 179, 94, 0.26);
-      background: rgba(244, 179, 94, 0.06);
+      border-color: rgba(255, 180, 59, 0.26);
+      background: rgba(255, 180, 59, 0.06);
     }
     .agent-copy { flex: 1; min-width: 0; }
     .agent-title { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 620; color: var(--text); }
@@ -260,9 +273,9 @@
     .access-seg button:hover { color: var(--text); background: rgba(255, 255, 255, 0.06); }
     .access-seg button:focus-visible { outline: 2px solid var(--lime); outline-offset: 1px; }
     .access-seg button.is-active {
-      background: rgba(244, 179, 94, 0.16);
+      background: rgba(255, 180, 59, 0.16);
       color: var(--text);
-      box-shadow: inset 0 0 0 1px rgba(244, 179, 94, 0.35);
+      box-shadow: inset 0 0 0 1px rgba(255, 180, 59, 0.35);
     }
     .access-row[data-mode="read"] .access-seg button.is-active {
       background: rgba(120, 180, 255, 0.16);
@@ -295,7 +308,7 @@
     }
     .switch input:checked + .track {
       background: var(--lime);
-      border-color: rgba(244, 179, 94, 0.55);
+      border-color: rgba(255, 180, 59, 0.55);
     }
     .switch input:checked + .track::after { transform: translateX(14px); background: #1a1209; }
     .switch input:disabled + .track { opacity: 0.55; }
@@ -334,7 +347,7 @@
       box-shadow: inset 3px 0 0 rgba(245, 196, 81, 0.6);
       background: rgba(245, 196, 81, 0.06);
     }
-    .card.approval.approved { border-color: rgba(244, 179, 94, 0.3); box-shadow: inset 3px 0 0 rgba(244, 179, 94, 0.65); }
+    .card.approval.approved { border-color: rgba(255, 180, 59, 0.3); box-shadow: inset 3px 0 0 rgba(255, 180, 59, 0.65); }
     .card.approval.denied { border-color: rgba(255, 107, 107, 0.3); box-shadow: inset 3px 0 0 rgba(255, 107, 107, 0.65); }
     .card-top { display: flex; align-items: center; gap: 6px; justify-content: space-between; margin-bottom: 6px; }
     .risk {
@@ -351,7 +364,7 @@
       border: 1px solid transparent;
     }
     .risk::before { content: ""; width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
-    .risk[data-level="low"] { color: #9df5e4; background: rgba(142, 202, 196, 0.09); border-color: rgba(142, 202, 196, 0.2); }
+    .risk[data-level="low"] { color: #9df5e4; background: rgba(120, 211, 196, 0.09); border-color: rgba(120, 211, 196, 0.2); }
     .risk[data-level="medium"] { color: #ffd98a; background: rgba(245, 196, 81, 0.1); border-color: rgba(245, 196, 81, 0.24); }
     .risk[data-level="high"] { color: #ffb18a; background: rgba(255, 130, 80, 0.1); border-color: rgba(255, 130, 80, 0.24); }
     .risk[data-level="critical"] { color: #ff9b9b; background: rgba(255, 107, 107, 0.12); border-color: rgba(255, 107, 107, 0.3); }
@@ -374,7 +387,7 @@
       overflow: auto;
       scrollbar-width: thin;
     }
-    pre.cmd::selection, pre.out::selection { background: rgba(244, 179, 94, 0.25); }
+    pre.cmd::selection, pre.out::selection { background: rgba(255, 180, 59, 0.25); }
     .cmd-wrap .copy {
       position: absolute;
       top: 4px;
@@ -412,8 +425,8 @@
       white-space: nowrap;
     }
     .chip.path { font-family: var(--mono); }
-    .chip.lime { color: #ffe2b6; background: rgba(244, 179, 94, 0.08); border-color: rgba(244, 179, 94, 0.2); }
-    .chip.cyan { color: #b6fff2; background: rgba(142, 202, 196, 0.08); border-color: rgba(142, 202, 196, 0.2); }
+    .chip.lime { color: #ffe2b6; background: rgba(255, 180, 59, 0.08); border-color: rgba(255, 180, 59, 0.2); }
+    .chip.cyan { color: #b6fff2; background: rgba(120, 211, 196, 0.08); border-color: rgba(120, 211, 196, 0.2); }
     .chip.red { color: #ffc0c0; background: rgba(255, 107, 107, 0.1); border-color: rgba(255, 107, 107, 0.24); }
     .reason { margin: 6px 0 0; font-size: 11px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
@@ -439,7 +452,7 @@
     .btn:disabled { opacity: 0.5; cursor: default; transform: none; }
     .btn.primary {
       background: var(--lime);
-      border-color: rgba(244, 179, 94, 0.6);
+      border-color: rgba(255, 180, 59, 0.6);
       color: #1a1209;
     }
     .btn.primary:hover { background: #ffd08d; border-color: #ffe0af; }
@@ -488,10 +501,10 @@
       white-space: nowrap;
     }
     .status-chip::before { content: ""; width: 4px; height: 4px; border-radius: 50%; background: currentColor; }
-    .status-chip[data-status="running"], .status-chip[data-status="approved"] { color: #ffe2b6; background: rgba(244, 179, 94, 0.08); border-color: rgba(244, 179, 94, 0.18); }
+    .status-chip[data-status="running"], .status-chip[data-status="approved"] { color: #ffe2b6; background: rgba(255, 180, 59, 0.08); border-color: rgba(255, 180, 59, 0.18); }
     .status-chip[data-status="running"]::before { animation: pulse 1.1s ease-in-out infinite; }
     .status-chip[data-status="awaiting_approval"], .status-chip[data-status="submitting"], .status-chip[data-status="queued"] { color: #ffe3a3; background: rgba(245, 196, 81, 0.09); border-color: rgba(245, 196, 81, 0.2); }
-    .status-chip[data-status="done"] { color: #ffe2b6; }
+    .status-chip[data-status="done"] { color: var(--ok); background: rgba(107, 212, 159, 0.09); border-color: rgba(107, 212, 159, 0.22); }
     .status-chip[data-status="error"], .status-chip[data-status="denied"] { color: #ffb1b1; background: rgba(255, 107, 107, 0.09); border-color: rgba(255, 107, 107, 0.22); }
     .status-chip[data-status="cancelled"] { color: #ffd79a; background: rgba(245, 196, 81, 0.08); }
     .run-head .grow { flex: 1; }
@@ -549,7 +562,7 @@
     pre.out:empty { display: none; }
     .out-label { font-size: 8.5px; letter-spacing: 0.7px; text-transform: uppercase; color: var(--faint); padding-left: 2px; }
     .run-foot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 7px; font-size: 9.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
-    .run-foot .ok { color: #c8f58a; }
+    .run-foot .ok { color: var(--ok); }
     .run-foot .bad { color: #ff9e9e; }
 
     .skeleton { display: flex; flex-direction: column; gap: 5px; padding: 2px 0 0; }
@@ -593,7 +606,7 @@
       position: absolute;
       inset: 5px;
       border-radius: 5px;
-      border: 1px dashed rgba(244, 179, 94, 0.14);
+      border: 1px dashed rgba(255, 180, 59, 0.14);
     }
     .empty-title { font-size: 11.5px; font-weight: 600; color: var(--muted); }
     .empty-text { font-size: 10.5px; color: var(--faint); max-width: 250px; line-height: 1.5; }
@@ -635,7 +648,7 @@
       cursor: pointer;
       animation: panel-in 180ms ease;
     }
-    .pill:hover { border-color: rgba(244, 179, 94, 0.3); }
+    .pill:hover { border-color: rgba(255, 180, 59, 0.3); }
     .pill .mark { font-size: 11px; padding: 3px 5px; border-radius: 6px; }
     .pill .label { font-size: 11.5px; font-weight: 650; letter-spacing: 0.2px; }
     .pill .dot { width: 6px; height: 6px; }
@@ -660,6 +673,87 @@
       border-color: rgba(245, 196, 81, 0.42);
       background: rgba(245, 196, 81, 0.12);
     }
+
+    /* --- collapsible run cards, filter bar, live state --- */
+    @keyframes caret { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0.15; } }
+    @keyframes sweep { from { background-position: -40% 0; } to { background-position: 140% 0; } }
+    @keyframes card-in { from { opacity: 0; transform: translateY(8px) scale(0.985); } to { opacity: 1; transform: none; } }
+    @keyframes pill-beat { 0%, 100% { box-shadow: 0 0 0 0 rgba(255, 180, 59, 0); } 50% { box-shadow: 0 0 0 5px rgba(255, 180, 59, 0.22); } }
+    .card { animation: card-in 300ms cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+    .card.run { position: relative; overflow: hidden; transition: border-color 160ms ease; }
+    .card.run[data-active="true"] { border-color: rgba(120, 211, 196, 0.3); }
+    .card.run[data-active="true"]::after {
+      content: "";
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, var(--cyan), transparent);
+      background-size: 40% 100%;
+      background-repeat: no-repeat;
+      animation: sweep 1.5s linear infinite;
+    }
+    .run-toggle {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      margin-left: -4px;
+      border: 0;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--faint);
+      transition: transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1), color 140ms ease, background 140ms ease;
+    }
+    .run-toggle:hover { background: rgba(255, 255, 255, 0.07); color: var(--text); }
+    .run-toggle:focus-visible { outline: 2px solid var(--lime); outline-offset: 1px; }
+    .run-toggle svg { width: 12px; height: 12px; display: block; }
+    .card.run[data-collapsed="true"] .run-toggle { transform: rotate(-90deg); }
+    .run-head { cursor: pointer; }
+    .run-elapsed { font-family: var(--mono); font-size: 9.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .card.run[data-collapsed="true"] .out-wrap,
+    .card.run[data-collapsed="true"] .meta { display: none; }
+    .card.run[data-collapsed="true"] .cmd-wrap pre.cmd { max-height: 2.9em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 55%, transparent); mask-image: linear-gradient(#000 55%, transparent); }
+    .run-summary { display: none; margin-top: 5px; font-family: var(--mono); font-size: 9.5px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .card.run[data-collapsed="true"] .run-summary { display: block; }
+    .card.run[data-collapsed="true"] .run-foot { display: none; }
+    .out-tools { display: flex; align-items: center; gap: 4px; margin-top: 4px; }
+    .out-tools .btn { min-height: 21px; padding: 0 7px; font-size: 9.5px; }
+    pre.out.is-tall { max-height: 420px; }
+    .filter-bar { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+    .filter-bar input {
+      flex: 1 1 110px;
+      min-width: 0;
+      height: 24px;
+      padding: 0 8px 0 24px;
+      border-radius: 7px;
+      border: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.035) no-repeat 7px center / 11px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2384908a' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E");
+      color: var(--text);
+      font-size: 11px;
+      outline: none;
+      transition: border-color 140ms ease, background-color 140ms ease;
+    }
+    .filter-bar input::placeholder { color: var(--faint); }
+    .filter-bar input:focus { border-color: rgba(255, 180, 59, 0.45); background-color: rgba(255, 255, 255, 0.05); }
+    .filter-chip {
+      height: 22px;
+      padding: 0 8px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: transparent;
+      color: var(--muted);
+      font-size: 10px;
+      font-weight: 600;
+      transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+    }
+    .filter-chip:hover { color: var(--text); border-color: var(--line-strong); }
+    .filter-chip[aria-pressed="true"] { color: #1b1100; background: var(--lime); border-color: transparent; }
+    .section-tools { display: flex; align-items: center; gap: 6px; }
+    .link-btn { border: 0; background: transparent; color: var(--muted); font-size: 10px; font-weight: 600; padding: 2px 5px; border-radius: 4px; text-transform: none; letter-spacing: 0; }
+    .link-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.06); }
+    .no-match { padding: 8px 2px; font-size: 10.5px; color: var(--faint); text-align: center; }
+    .pill[data-busy="true"] .mark { animation: pill-beat 1.2s ease-in-out infinite; }
 
     .toasts {
       position: fixed;
@@ -721,8 +815,9 @@
       --line: rgba(255, 255, 255, 0.08);
       --muted: #9aa6a0;
       --faint: #84908a;
-      --lime: #f4b35e;
-      --cyan: #8ecac4;
+      --lime: #ffb43b;
+      --ok: #6bd49f;
+      --cyan: #78d3c4;
       --red: #ff6b6b;
       --amber: #e9c36b;
       --mono: "JetBrains Mono", "Cascadia Code", ui-monospace, "SFMono-Regular", Consolas, monospace;
@@ -754,8 +849,8 @@
       font-family: var(--mono);
       font-size: 10px;
       font-weight: 700;
-      color: #0a0f04;
-      background: #c6ff4a;
+      color: #1b1100;
+      background: var(--lime);
       padding: 2px 5px;
       border-radius: 5px;
     }
@@ -774,7 +869,7 @@
       font-size: 10px;
       white-space: nowrap;
     }
-    .chip.ok { color: #ffe2b6; background: rgba(244, 179, 94, 0.08); border-color: rgba(244, 179, 94, 0.2); }
+    .chip.ok { color: var(--ok); background: rgba(107, 212, 159, 0.08); border-color: rgba(107, 212, 159, 0.22); }
     .chip.bad { color: #ffb1b1; background: rgba(255, 107, 107, 0.09); border-color: rgba(255, 107, 107, 0.22); }
     .chip.warn { color: #ffe0a0; background: rgba(245, 196, 81, 0.09); border-color: rgba(245, 196, 81, 0.22); }
     .body { padding: 10px 12px 11px; display: flex; flex-direction: column; gap: 8px; }
@@ -844,13 +939,13 @@
       font-family: inherit;
     }
     .btn:hover { background: rgba(255, 255, 255, 0.085); }
-    .btn.primary { background: var(--lime); border-color: rgba(244, 179, 94, 0.6); color: #1a1209; }
+    .btn.primary { background: var(--lime); border-color: rgba(255, 180, 59, 0.6); color: #1a1209; }
     .btn.primary:hover { background: #ffd08d; border-color: #ffe0af; }
     .btn:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
     pre.cmd:focus-visible, pre.out:focus-visible { outline: 2px solid var(--lime); outline-offset: -2px; }
     .btn[hidden] { display: none; }
     .foot .spacer { flex: 1; }
-    .sent { color: #c8f58a; display: inline-flex; align-items: center; gap: 4px; }
+    .sent { color: var(--ok); display: inline-flex; align-items: center; gap: 4px; }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { transition-duration: 0.001ms !important; animation-duration: 0.001ms !important; }
     }
@@ -1046,8 +1141,15 @@
           </section>
 
           <section class="section" id="runsSection" hidden>
-            <div class="section-head"><span role="heading" aria-level="2">Activity</span><span class="count" id="runCount"></span></div>
+            <div class="section-head"><span role="heading" aria-level="2">Activity</span><span class="section-tools"><button class="link-btn" id="clearFinishedBtn" type="button" hidden title="Remove finished commands from this list">Clear finished</button><span class="count" id="runCount"></span></span></div>
+            <div class="filter-bar" id="filterBar" hidden>
+              <input id="filterInput" type="search" placeholder="Search commands and output" aria-label="Search activity" autocomplete="off" spellcheck="false" />
+              <button class="filter-chip" type="button" data-filter="all" aria-pressed="true">All</button>
+              <button class="filter-chip" type="button" data-filter="running" aria-pressed="false">Running</button>
+              <button class="filter-chip" type="button" data-filter="failed" aria-pressed="false">Failed</button>
+            </div>
             <div class="stack" id="runList"></div>
+            <div class="no-match" id="noMatch" hidden>No activity matches your search.</div>
           </section>
 
           <section class="section" id="sessionsSection" hidden>
@@ -1087,6 +1189,10 @@
       panel: root.querySelector(".panel"),
       drag: $("drag"),
       collapseBtn: $("collapseBtn"),
+      clearFinishedBtn: $("clearFinishedBtn"),
+      filterBar: $("filterBar"),
+      filterInput: $("filterInput"),
+      noMatch: $("noMatch"),
       body: $("body"),
       statusDot: $("statusDot"),
       statusText: $("statusText"),
@@ -1153,6 +1259,8 @@
       emergencyArmed: false,
       emergencyArmTimer: null,
       tickTimer: null,
+      runTimer: null,
+      filter: { text: "", status: "all" },
     };
 
     /* ---------------------------------------------------------------- */
@@ -1402,6 +1510,26 @@
     });
 
     ui.runList.addEventListener("click", (event) => {
+      const copyOut = event.target.closest("[data-copy-out]");
+      if (copyOut) {
+        const record = state.runs.get(copyOut.closest(".card.run")?.getAttribute("data-request-id"));
+        if (record) copy([record.stdout, record.stderr].filter(Boolean).join("\n"), "Output copied");
+        return;
+      }
+      const expandOut = event.target.closest("[data-expand-out]");
+      if (expandOut) {
+        const pressed = expandOut.getAttribute("aria-pressed") !== "true";
+        expandOut.setAttribute("aria-pressed", String(pressed));
+        expandOut.textContent = pressed ? "Shrink" : "Expand";
+        expandOut.closest(".out-wrap")?.querySelectorAll("pre.out").forEach((el) => el.classList.toggle("is-tall", pressed));
+        return;
+      }
+      const head = event.target.closest(".run-head");
+      if (head && !event.target.closest("[data-stop-request]")) {
+        const record = state.runs.get(head.closest(".card.run")?.getAttribute("data-request-id"));
+        if (record) setRunCollapsed(record, !record.collapsed, true);
+        return;
+      }
       const stop = event.target.closest("[data-stop-request]");
       if (stop) {
         stop.disabled = true;
@@ -1428,6 +1556,29 @@
       if (copyId) copy(copyId.getAttribute("data-copy-session"), "Terminal id copied");
     });
 
+    ui.filterInput.addEventListener("input", () => {
+      state.filter.text = ui.filterInput.value.trim();
+      applyRunFilter();
+    });
+    ui.filterBar.addEventListener("click", (event) => {
+      const chip = event.target.closest("[data-filter]");
+      if (!chip) return;
+      state.filter.status = chip.getAttribute("data-filter");
+      ui.filterBar.querySelectorAll("[data-filter]").forEach((el) => {
+        el.setAttribute("aria-pressed", String(el === chip));
+      });
+      applyRunFilter();
+    });
+    ui.clearFinishedBtn.addEventListener("click", () => {
+      for (const record of [...state.runs.values()]) {
+        if (!record.terminal) continue;
+        record.card.remove();
+        state.runs.delete(record.data.requestId);
+        state.runEls.delete(record.data.requestId);
+      }
+      renderSections();
+    });
+
     window.addEventListener("resize", () => clampPosition());
 
     loadPrefs();
@@ -1437,6 +1588,12 @@
       ui.pill.hidden = false;
       host.style.width = "auto";
     }
+
+    state.runTimer = setInterval(() => {
+      for (const record of state.runs.values()) {
+        if (record.data.status === "running") refreshElapsed(record);
+      }
+    }, 1000);
 
     state.tickTimer = setInterval(() => {
       for (const [, card] of state.approvalEls) {
@@ -1448,6 +1605,7 @@
 
     host.__arbiterDestroy = () => {
       clearInterval(state.tickTimer);
+      clearInterval(state.runTimer);
       clearTimeout(state.emergencyArmTimer);
       host.remove();
     };
@@ -1562,12 +1720,15 @@
       card.setAttribute("data-request-id", run.requestId);
       card.innerHTML = `
         <div class="run-head">
+          <button class="run-toggle" type="button" data-toggle-run aria-expanded="true" title="Collapse or expand" aria-label="Collapse or expand this command">${ICONS.chevron}</button>
           <span class="run-title">${esc(run.runtime || "command")}</span>
           <span class="status-chip" data-status="${esc(run.status || "queued")}">${esc(statusLabel(run.status))}</span>
+          <span class="run-elapsed" data-elapsed hidden></span>
           <span class="grow"></span>
           <button class="stop-mini" type="button" data-stop-request="${esc(run.requestId)}" title="Cancel this command">Stop</button>
         </div>
         <div class="cmd-wrap"><pre class="cmd" tabindex="0">${esc(run.command || "")}</pre></div>
+        <div class="run-summary" data-summary></div>
         <div class="meta"></div>
         <div class="out-wrap">
           <div class="skeleton"><span></span><span></span><span></span></div>
@@ -1575,6 +1736,10 @@
           <pre class="out stdout" tabindex="0" aria-label="Standard output" hidden></pre>
           <div class="out-label" data-label="stderr" hidden>stderr</div>
           <pre class="out stderr" tabindex="0" aria-label="Error output" hidden></pre>
+          <div class="out-tools" data-out-tools hidden>
+            <button class="btn small ghost" type="button" data-copy-out>${ICONS.copy} Copy output</button>
+            <button class="btn small ghost" type="button" data-expand-out aria-pressed="false">Expand</button>
+          </div>
         </div>
         <div class="run-foot"></div>
       `;
@@ -1587,6 +1752,9 @@
         scheduled: false,
         terminal: false,
         local: true,
+        collapsed: false,
+        userToggled: false,
+        firstSeen: Date.now(),
       };
       state.runs.set(run.requestId, record);
       state.runEls.set(run.requestId, card);
@@ -1595,6 +1763,73 @@
       updateRunCard(record);
       renderSections();
       return record;
+    }
+
+    const ACTIVE_RUN_STATUSES = ["submitting", "queued", "awaiting_approval", "approved", "running"];
+
+    function isActiveRun(record) {
+      return ACTIVE_RUN_STATUSES.includes(record.data.status);
+    }
+
+    function isFailedRun(record) {
+      const run = record.data;
+      return ["error", "denied"].includes(run.status) || (run.code != null && run.code !== 0) || Boolean(run.timedOut);
+    }
+
+    function refreshElapsed(record) {
+      const el = record.card.querySelector("[data-elapsed]");
+      if (!el) return;
+      if (record.data.status === "running") {
+        const started = Number(record.data.startedAt) || record.firstSeen;
+        el.hidden = false;
+        const secs = Math.max(0, Math.floor((Date.now() - started) / 1000));
+        el.textContent = secs < 60 ? secs + "s" : Math.floor(secs / 60) + "m " + String(secs % 60).padStart(2, "0") + "s";
+      } else {
+        el.hidden = true;
+      }
+    }
+
+    function refreshSummary(record) {
+      const el = record.card.querySelector("[data-summary]");
+      if (!el) return;
+      const run = record.data;
+      const text = (record.stdout || "") + (record.stderr || "");
+      const lines = text ? text.replace(/\n$/, "").split("\n").length : 0;
+      const bits = [];
+      if (run.code != null) bits.push("exit " + run.code);
+      else if (isActiveRun(record)) bits.push(statusLabel(run.status).toLowerCase());
+      if (run.durationMs != null) bits.push(fmtDuration(run.durationMs));
+      bits.push(lines ? lines + (lines === 1 ? " line" : " lines") + " of output" : "no output");
+      el.textContent = bits.join(" · ");
+    }
+
+    function setRunCollapsed(record, collapsed, byUser) {
+      record.collapsed = Boolean(collapsed);
+      if (byUser) record.userToggled = true;
+      updateRunCard(record);
+    }
+
+    function runMatchesFilter(record) {
+      const { text, status } = state.filter;
+      if (status === "running" && !isActiveRun(record)) return false;
+      if (status === "failed" && !isFailedRun(record)) return false;
+      if (!text) return true;
+      const needle = text.toLowerCase();
+      return (
+        String(record.data.command || "").toLowerCase().includes(needle) ||
+        String(record.stdout || "").toLowerCase().includes(needle) ||
+        String(record.stderr || "").toLowerCase().includes(needle)
+      );
+    }
+
+    function applyRunFilter() {
+      let shown = 0;
+      for (const record of state.runs.values()) {
+        const match = runMatchesFilter(record);
+        record.card.hidden = !match;
+        if (match) shown += 1;
+      }
+      ui.noMatch.hidden = shown > 0 || state.runs.size === 0;
     }
 
     function updateRunCard(record) {
@@ -1624,6 +1859,12 @@
         stop.disabled = Boolean(run.cancelRequested);
         stop.textContent = run.cancelRequested ? "Stopping…" : "Stop";
       }
+      card.setAttribute("data-active", active ? "true" : "false");
+      card.setAttribute("data-collapsed", record.collapsed ? "true" : "false");
+      const toggle = card.querySelector("[data-toggle-run]");
+      if (toggle) toggle.setAttribute("aria-expanded", record.collapsed ? "false" : "true");
+      refreshElapsed(record);
+      refreshSummary(record);
       const skeleton = card.querySelector(".skeleton");
       const hasOutput = Boolean(record.stdout || record.stderr);
       if (skeleton) skeleton.hidden = hasOutput || record.terminal || !active;
@@ -1686,6 +1927,10 @@
         if (stderrLabel) stderrLabel.hidden = !record.stderr;
       }
       if (skeleton) skeleton.hidden = Boolean(record.stdout || record.stderr) || record.terminal;
+      const tools = record.card.querySelector("[data-out-tools]");
+      if (tools) tools.hidden = !(record.stdout || record.stderr);
+      refreshSummary(record);
+      if (state.filter.text) applyRunFilter();
     }
 
     function appendOutput(requestId, stream, data) {
@@ -1718,6 +1963,9 @@
       if (!record) return;
       record.terminal = ["done", "error", "denied", "cancelled"].includes(result.status);
       record.data = { ...record.data, ...result };
+      if (record.terminal && !record.userToggled && result.status === "done" && (result.code === 0 || result.code == null)) {
+        record.collapsed = true;
+      }
       if (typeof result.stdout === "string" && result.stdout.length > record.stdout.length) record.stdout = result.stdout;
       if (typeof result.stderr === "string" && result.stderr.length > record.stderr.length) record.stderr = result.stderr;
       // Flush any queued chunks before final render.
@@ -1996,6 +2244,16 @@
       const activeSessions = [...state.sessions.values()].filter((r) =>
         ACTIVE_SESSION_STATUSES.includes(r.data.status),
       ).length;
+      const finishedRuns = [...state.runs.values()].filter((r) => r.terminal).length;
+      ui.filterBar.hidden = runs < 3;
+      ui.clearFinishedBtn.hidden = finishedRuns === 0;
+      if (runs < 3 && (state.filter.text || state.filter.status !== "all")) {
+        state.filter = { text: "", status: "all" };
+        ui.filterInput.value = "";
+        ui.filterBar.querySelectorAll("[data-filter]").forEach((el) => el.setAttribute("aria-pressed", String(el.getAttribute("data-filter") === "all")));
+      }
+      applyRunFilter();
+      ui.pill.setAttribute("data-busy", activeRuns + activeSessions > 0 ? "true" : "false");
       const pending = approvals + activeRuns + activeSessions;
       ui.headerCount.hidden = pending === 0;
       ui.pillCount.hidden = pending === 0;
