@@ -114,3 +114,24 @@ test('uninstall.sh: --purge removes data and refuses dangerous paths', { skip },
     fs.rmSync(home, { recursive: true, force: true });
   }
 });
+
+test('install.sh (one-line bootstrap): downloads, installs, and cleans up its temp folder', { skip: skip || (spawnSync('git', ['--version']).status === 0 && fs.existsSync(path.join(ROOT, '.git')) ? false : 'needs git and a git checkout') }, () => {
+  const { home, env } = sandboxHome();
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'arbiter-bootstrap-tmp-'));
+  try {
+    const run = spawnSync('bash', [path.join(ROOT, 'install.sh'), '--allow-root', '--no-deps', '--no-start'], {
+      env: { ...env, TMPDIR: tmp, ARBITER_URL: `file://${ROOT}`, ARBITER_REF: 'HEAD' },
+      encoding: 'utf8', timeout: 180_000,
+    });
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    const launcher = path.join(home, '.local', 'bin', 'arbiter');
+    assert.ok(fs.existsSync(launcher), 'launcher written');
+    assert.match(fs.readFileSync(launcher, 'utf8'), /arbiter doctor/);
+    assert.deepEqual(fs.readdirSync(tmp), [], 'the temporary download is removed');
+    const version = spawnSync(launcher, ['--version'], { env, encoding: 'utf8' });
+    assert.match(version.stdout, /^arbiter \d+\.\d+\.\d+/);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

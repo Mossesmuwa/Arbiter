@@ -84,4 +84,4 @@ fi
 step "Running the installer"
 bash "$WORK/src/scripts/install.sh" "$@"
 
-printf '\n%sNext:%s run %sarbiter doctor%s to check everything, then follow the two extension steps above.\n' "$BOLD" "$RESET" "$BOLD" "$RESET"
+printf '\n%sNext:%s run %sarbiter doctor%s to check everything, then follow steps 1-3 above.\n' "$BOLD" "$RESET" "$BOLD" "$RESET"
