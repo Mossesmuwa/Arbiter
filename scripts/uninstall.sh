@@ -9,6 +9,15 @@
 
 set -euo pipefail
 
+# This script is normally run from inside the folder it deletes (via
+# `arbiter uninstall`). Re-run from a temporary copy so that is always safe.
+if [ -z "${ARBITER_UNINSTALL_COPY:-}" ]; then
+  COPY="$(mktemp "${TMPDIR:-/tmp}/arbiter-uninstall.XXXXXX")"
+  cp "${BASH_SOURCE[0]}" "$COPY"
+  ARBITER_UNINSTALL_COPY="$COPY" exec bash "$COPY" "$@"
+fi
+trap 'rm -f "$ARBITER_UNINSTALL_COPY"' EXIT
+
 PREFIX="${XDG_DATA_HOME:-$HOME/.local/share}/arbiter"
 BIN_DIR="$HOME/.local/bin"
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"

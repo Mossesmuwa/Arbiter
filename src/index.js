@@ -9,6 +9,7 @@ import { ExecutionEngine } from './engine/engine.js';
 import { FileService } from './engine/files.js';
 import { SystemService } from './engine/system.js';
 import { createPlatformAdapter } from './platform/factory.js';
+import { collectDoctorReport, formatDoctorReport, doctorExitCode } from './doctor.js';
 import { createHttpServer } from './server/http.js';
 import { createWsServer } from './server/ws.js';
 
@@ -20,6 +21,7 @@ function parseArgs(argv) {
     notifications: undefined,
     open: false,
     printToken: false,
+    doctor: false,
     version: false,
     help: false,
   };
@@ -41,6 +43,8 @@ function parseArgs(argv) {
       args.open = true;
     } else if (arg === '--print-token') {
       args.printToken = true;
+    } else if (arg === 'doctor' || arg === '--doctor') {
+      args.doctor = true;
     } else if (arg === '--version' || arg === '-v') {
       args.version = true;
     } else if (arg === '--help' || arg === '-h') {
@@ -54,7 +58,10 @@ function help() {
   return [
     `Arbiter ${APP_VERSION} - ${PROTOCOL_VERSION}`,
     '',
-    'Usage: node src/index.js [options]',
+    'Usage: arbiter [doctor] [options]      (from a checkout: node src/index.js)',
+    '',
+    'Commands:',
+    '  doctor               Check Node, shell, config, service and extension; print what to fix',
     '',
     'Options:',
     '  -p, --port <n>       Port for the local service (default 17373)',
@@ -90,6 +97,17 @@ async function main() {
     config.applyOverrides({ port: args.port });
   }
   if (args.notifications === false) config.applyOverrides({ notifications: false });
+
+  if (args.doctor) {
+    const noop = () => {};
+    const quiet = { debug: noop, info: noop, warn: noop, error: noop, child: () => quiet };
+    const platform = createPlatformAdapter({ config, logger: quiet, rootDir: ROOT_DIR });
+    await platform.init();
+    const checks = await collectDoctorReport({ config, platform, rootDir: ROOT_DIR, appVersion: APP_VERSION });
+    process.stdout.write(`${formatDoctorReport(checks, { color: Boolean(process.stdout.isTTY) })}\n`);
+    process.exitCode = doctorExitCode(checks);
+    return;
+  }
 
   if (args.printToken) {
     process.stdout.write(`${config.token}\n`);
