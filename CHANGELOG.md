@@ -7,6 +7,7 @@ All notable changes to Arbiter are documented here. The format is based on [Keep
 ### Added
 
 - **Linux is first-class.** `bash` is the default runtime on Linux (`powershell` on Windows), announced by the service as `defaultRuntime` and used by the extension, control panel and MCP server. The extension's agent prompt is rendered per platform with the right paths, shell and examples.
+- **One-line Linux install** (`install.sh` at the repo root: `curl -fsSL …/install.sh | bash`), `arbiter doctor` (checks Node, shell, config, service and extension and says what to fix), and `arbiter update` / `arbiter uninstall` in the installed launcher. The README install procedure now covers Linux, Windows, Firefox and Chromium step by step.
 - `scripts/install.sh` and `scripts/uninstall.sh`: a per-user Linux installer (no root) with systemd `--user` or XDG autostart, a launcher on `PATH`, `--dry-run`, and an uninstaller that keeps `~/.arbiter` unless `--purge` is given.
 - Cross-platform extension build (`scripts/build-extension.js`): `npm run build:extension`, `build:xpi` and `build:chromium` now work on Linux and macOS without PowerShell and produce deterministic archives.
 - AI file actions: `fs.read` (line ranges), `fs.write` and `fs.patch`, so the AI can edit files directly instead of shelling out. Writes follow the access mode.

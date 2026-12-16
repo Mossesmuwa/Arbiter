@@ -11,20 +11,28 @@ both platforms.
 
 ## Install
 
+One command, no root needed (Node.js 20.11+ is the only prerequisite):
+
 ```bash
-git clone https://github.com/Mossesmuwa/arbiter.git
-cd arbiter
-./scripts/install.sh --startup      # per-user install, no root needed
-arbiter                              # or: arbiter --help
+curl -fsSL https://raw.githubusercontent.com/Mossesmuwa/arbiter/main/install.sh | bash -s -- --startup
 ```
 
-`scripts/install.sh` installs into `~/.local/share/arbiter`, writes a launcher
-to `~/.local/bin/arbiter`, builds the extension and (with `--startup`) registers
-a systemd `--user` unit, or an XDG autostart entry when systemd is not running.
-Useful flags: `--dry-run`, `--no-start`, `--no-deps`, `--prefix DIR`,
-`--bin-dir DIR`. It refuses to run as root unless you pass `--allow-root`.
-Remove it again with `./scripts/uninstall.sh` (`--purge` also deletes
-`~/.arbiter`).
+Or from a checkout: `git clone https://github.com/Mossesmuwa/arbiter.git && cd arbiter && ./scripts/install.sh --startup`.
+
+The installer puts the app in `~/.local/share/arbiter`, writes an `arbiter`
+launcher to `~/.local/bin`, builds the Firefox and Chromium extensions, and with
+`--startup` registers a systemd `--user` unit (or an XDG autostart entry when
+systemd is not running). Useful flags: `--dry-run`, `--no-start`, `--no-deps`,
+`--prefix DIR`, `--bin-dir DIR`. It refuses to run as root unless you pass
+`--allow-root`. Your data in `~/.arbiter` is never touched.
+
+Day to day:
+
+```bash
+arbiter doctor      # check Node, shell, config, service, extension; says what to fix
+arbiter update      # install the latest version
+arbiter uninstall   # remove it (add --purge to delete ~/.arbiter too)
+```
 
 Build only the browser extension, on any OS, with no PowerShell:
 

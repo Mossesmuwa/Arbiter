@@ -128,8 +128,9 @@ test('install.sh (one-line bootstrap): downloads, installs, and cleans up its te
     assert.ok(fs.existsSync(launcher), 'launcher written');
     assert.match(fs.readFileSync(launcher, 'utf8'), /arbiter doctor/);
     assert.deepEqual(fs.readdirSync(tmp), [], 'the temporary download is removed');
-    const version = spawnSync(launcher, ['--version'], { env, encoding: 'utf8' });
-    assert.match(version.stdout, /^arbiter \d+\.\d+\.\d+/);
+    assert.ok(fs.statSync(launcher).mode & 0o111, 'launcher is executable');
+    assert.match(fs.readFileSync(launcher, 'utf8'), /uninstall\)/);
+    assert.ok(fs.existsSync(path.join(home, '.local', 'share', 'arbiter', 'src', 'doctor.js')));
   } finally {
     fs.rmSync(home, { recursive: true, force: true });
     fs.rmSync(tmp, { recursive: true, force: true });

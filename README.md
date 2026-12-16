@@ -123,63 +123,82 @@ The extension renders each run as a result card in the conversation and, when co
 
 ### 1. Install the service (1 min)
 
-Run the per-user installer:
+**Linux** — one command, no root needed (requires Node.js 20.11+; the installer tells you how to get it if it's missing):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Mossesmuwa/arbiter/main/install.sh | bash -s -- --startup
+```
+
+`--startup` makes Arbiter start at login (a systemd `--user` service, or an XDG autostart entry on systems without systemd). Leave it off if you would rather start Arbiter yourself. When it finishes, it prints the three next steps and the location of the browser extension.
+
+<details>
+<summary>Prefer to read the script first, or install from a checkout?</summary>
+
+```bash
+git clone https://github.com/Mossesmuwa/arbiter.git
+cd arbiter
+./scripts/install.sh --startup      # same installer, run locally
+```
+
+Useful flags: `--dry-run` (show what would happen), `--no-start`, `--prefix DIR`, `--bin-dir DIR`. Nothing is written outside `~/.local/share/arbiter`, `~/.local/bin/arbiter`, your systemd/autostart folder and `~/.arbiter` (your data).
+
+Prerequisites by distribution: `sudo apt install nodejs npm` (Debian, Ubuntu), `sudo dnf install nodejs npm` (Fedora), `sudo pacman -S nodejs npm` (Arch). If your distribution ships an older Node, use [nvm](https://github.com/nvm-sh/nvm): `nvm install --lts`.
+</details>
+
+After installing, the `arbiter` command is available (add `~/.local/bin` to your `PATH` if the installer says it isn't there):
+
+| Command | What it does |
+| --- | --- |
+| `arbiter` | Start the service in the foreground (`--background` to detach) |
+| `arbiter doctor` | Check Node, your shell, config, the service and the extension, and say what to fix |
+| `arbiter --print-token` | Show the pairing token |
+| `arbiter update` | Install the latest version (keeps your settings) |
+| `arbiter uninstall` | Remove Arbiter (`--purge` also deletes `~/.arbiter`) |
+
+**Windows** — run the per-user installer. It needs no administrator rights and offers optional run-at-login:
 
 ```powershell
 .\dist\ArbiterSetup-0.1.0.exe
 ```
 
-It installs to `%LOCALAPPDATA%\Programs\Arbiter`, requires no administrator rights, and offers optional run-at-login. From a checkout you can also install with:
+It installs to `%LOCALAPPDATA%\Programs\Arbiter`. From a checkout you can also run `npm install` then `npm run install:user`, and start the service with `node src/index.js` (or the Start Menu shortcut).
 
-```powershell
-npm install
-npm run install:user
-```
-
-On Linux, use the per-user installer from a checkout (no root needed):
-
-```bash
-git clone https://github.com/Mossesmuwa/arbiter.git && cd arbiter
-./scripts/install.sh --startup     # installs to ~/.local/share/arbiter, adds the `arbiter` command
-arbiter                            # start the service
-```
-
-`--startup` registers a systemd `--user` unit (or an XDG autostart entry). Use `--dry-run` to preview, and `./scripts/uninstall.sh` to remove it (`--purge` also deletes `~/.arbiter`). You can also run `node src/index.js` or `npm run start:bg` straight from a checkout. `bash`, `python3`, and `pwsh` are detected at startup. See [docs/LINUX.md](docs/LINUX.md).
-
-Start the service if it is not already running:
-
-```powershell
-node src/index.js
-```
-
-Or use the installed Start Menu shortcut / `npm run start:bg` for a hidden background process.
+**Any OS, from a checkout** — `npm install && node src/index.js` runs Arbiter without installing it.
 
 ### 2. Open the control panel (30 s)
 
-Open <http://127.0.0.1:17373/>. You should see the Overview page and a green connection pill. Verify from PowerShell:
-
-```powershell
-Invoke-RestMethod http://127.0.0.1:17373/health
-```
+Open <http://127.0.0.1:17373/>. You should see the Overview page and a green connection pill. Not sure it's running? Run `arbiter doctor`, or check `curl http://127.0.0.1:17373/health` (Linux) / `Invoke-RestMethod http://127.0.0.1:17373/health` (Windows).
 
 Fresh installs start with **no allowed folders**. In **Settings → Allowed roots**, add only the project folder Arbiter should work inside before running commands or using file tools. Existing saved roots are preserved on upgrade.
 
-### 3. Install the Firefox extension (1 min)
+### 3. Install the browser extension (1 min)
 
-1. Open Firefox and go to `about:addons`.
+The installer builds both versions of the extension. Their locations are printed at the end of the install (and by `arbiter doctor`); on Linux they are in `~/.local/share/arbiter/dist/`.
+
+**Firefox**
+
+1. Open `about:addons`.
 2. Click the gear icon → **Install Add-on From File…**.
-3. Choose `dist\arbiter-extension.xpi`.
+3. Choose `arbiter-extension.xpi`.
 
 Firefox does not allow a release build to silently install an unsigned XPI, so this step is always manual. See [Troubleshooting](#firefox-will-not-install-the-unsigned-xpi).
 
+**Chrome, Edge, Brave, Chromium**
+
+1. Open `chrome://extensions` (or `edge://extensions`).
+2. Turn on **Developer mode**.
+3. Click **Load unpacked** and choose the `chromium` folder.
+
+Need to rebuild the extension from a checkout? `npm run build:extension` (Linux, macOS and Windows).
+
 ### 4. Pair the extension (30 s)
 
-In the control panel, open **Settings → Pairing** and click **Pair extension**. The panel hands the token to the extension over a `postMessage` bridge that only works from `localhost`/`127.0.0.1`; the token is never placed in a URL.
+In the control panel, open **Settings → Pairing** and click **Pair browser extension**. The panel hands the token to the extension over a `postMessage` bridge that only works from `localhost`/`127.0.0.1`; the token is never placed in a URL.
 
-If automatic pairing is unavailable, print the token and paste it into the extension options:
+If automatic pairing is unavailable, print the token and paste it into the extension's settings page:
 
-```powershell
-node src/index.js --print-token
+```bash
+arbiter --print-token          # installed;  from a checkout: node src/index.js --print-token
 ```
 
 ### 5. Enable Agent mode and ask (1 min)
@@ -188,7 +207,7 @@ node src/index.js --print-token
 2. Open or reload your AI chat (for example Abliterator.ai).
 3. Click the Arbiter HUD and enable **Agent mode** for this conversation.
 4. Pick an **Access** mode in the HUD: **Ask** (approve every command), **Read** (read-only commands only), or **Full** (no cards, critical commands still blocked). One click, or **Alt+Shift+A** to cycle.
-5. Send a request for work inside the project folder you allowed: *“Use Arbiter to list the files in `C:\Users\me\projects\arbiter` and show the Git status.”*
+5. Send a request for work inside the project folder you allowed: *“Use Arbiter to list the files in `~/projects/arbiter` and show the Git status.”* (on Windows, use a path like `C:\Users\me\projects\arbiter`)
 6. The AI replies with an `arbiter` block. In Ask mode, review the approval card.
 7. Click **Approve**. Watch stdout/stderr stream into the card.
 
