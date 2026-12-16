@@ -1238,6 +1238,14 @@ export function renderSettings(ctx) {
       disabled: disabled || state.configPending,
       onChange: (checked) => ctx.setConfig({ notifications: checked }),
     }),
+    switchRow({
+      id: "setting-block-critical",
+      title: "Refuse critical commands outright",
+      description: "Off (default): critical commands, such as disk wipes, stop and wait for your explicit approval, even in Full access. On: they are refused with no approval card at all.",
+      checked: config.blockCritical === true,
+      disabled: disabled || state.configPending,
+      onChange: (checked) => ctx.setConfig({ blockCritical: checked }, { message: checked ? "Critical commands are now refused" : "Critical commands now ask first" }),
+    }),
     h("div", { class: "field" },
       h("label", { class: "field-label", for: "setting-default-access", text: "Default access for MCP and scripts" }),
       h("div", { class: "field-control" },
@@ -1249,7 +1257,7 @@ export function renderSettings(ctx) {
         },
           h("option", { value: "ask", selected: (config.defaultAccess || "ask") === "ask" }, "Ask — approval card for everything"),
           h("option", { value: "read", selected: config.defaultAccess === "read" }, "Read-only — only read-only actions run"),
-          h("option", { value: "full", selected: config.defaultAccess === "full" }, "Full access — no cards (critical still blocked)"),
+          h("option", { value: "full", selected: config.defaultAccess === "full" }, "Full access — no cards (critical commands still ask)"),
         ),
       ),
       h("span", { class: "field-hint", text: "Used when a client sends no access mode, such as MCP clients and scripts. The browser extension always sends its own mode." }),
@@ -1280,6 +1288,56 @@ export function renderSettings(ctx) {
     ),
   ));
 
+  const isWindows = (state.server?.platform ?? state.boot?.platform) === "win32";
+  const rules = asArray(config.commandRules);
+  const protectedPaths = asArray(config.protectedPaths);
+  const ruleEffect = h("select", { class: "input", id: "add-rule-effect", "aria-label": "Rule type", disabled },
+    h("option", { value: "allow" }, "Always allow"),
+    h("option", { value: "deny" }, "Always deny"),
+  );
+  const rulePattern = h("input", { class: "input input-mono", id: "add-rule-pattern", placeholder: "git status*", autocomplete: "off", spellcheck: "false", disabled });
+  const protectedInput = h("input", { class: "input input-mono", id: "add-protected-path", placeholder: isWindows ? "C:\\Users\\you\\.ssh" : "~/.ssh", autocomplete: "off", spellcheck: "false", disabled });
+  const rulesCard = settingsPanel("Rules and protected paths", "Decide once instead of answering the same card forever.", h("div", { class: "settings-stack" },
+    h("span", { class: "field-label", text: "Command rules" }),
+    rules.length
+      ? h("div", { class: "roots-list" }, rules.map((rule) => h("div", { class: "root-row" },
+          h("span", { class: `chip ${rule.effect === "deny" ? "chip-deny" : "chip-cyan"}`, text: rule.effect === "deny" ? "deny" : "allow" }),
+          h("span", { class: "root-row-copy" },
+            h("span", { class: "root-row-path", text: rule.pattern, title: rule.pattern }),
+          ),
+          h("button", { type: "button", class: "btn btn-sm btn-icon", "aria-label": `Remove ${rule.effect} rule ${rule.pattern}`, title: "Remove rule", disabled, onClick: () => ctx.removeRule(rule) }, icon("trash", { size: 12 })),
+        )))
+      : h("div", { class: "inline-empty" }, icon("shield", { size: 14 }), "No rules yet. Every command follows the access mode."),
+    h("form", { class: "add-root-form", onSubmit: (event) => { event.preventDefault(); ctx.addRule(ruleEffect.value, rulePattern.value); rulePattern.value = ""; } },
+      ruleEffect,
+      h("div", { class: "field", style: { flex: "1" } },
+        h("label", { class: "visually-hidden", for: "add-rule-pattern", text: "Command pattern" }),
+        rulePattern,
+      ),
+      h("button", { type: "submit", class: "btn btn-sm btn-primary", disabled }, icon("plus", { size: 12 }), "Add rule"),
+    ),
+    h("span", { class: "field-hint", text: "Use * as a wildcard. A deny rule beats everything and also matches any part of a chained command. An allow rule only matches one plain command (no ;, &&, |, > or $( )), and it never overrides Read-only mode, critical commands or protected paths." }),
+    h("span", { class: "field-label", text: "Protected paths" }),
+    protectedPaths.length
+      ? h("div", { class: "roots-list" }, protectedPaths.map((entry) => h("div", { class: "root-row" },
+          h("span", { class: "root-row-icon", "aria-hidden": "true" }, icon("shield", { size: 13 })),
+          h("span", { class: "root-row-copy" },
+            h("span", { class: "root-row-path", text: entry, title: entry }),
+            h("span", { class: "root-row-kind", text: "always asks" }),
+          ),
+          h("button", { type: "button", class: "btn btn-sm btn-icon", "aria-label": `Stop protecting ${entry}`, title: "Remove", disabled, onClick: () => ctx.removeProtectedPath(entry) }, icon("trash", { size: 12 })),
+        )))
+      : h("div", { class: "inline-empty" }, icon("info", { size: 14 }), "No protected paths. Nothing is treated specially."),
+    h("form", { class: "add-root-form", onSubmit: (event) => { event.preventDefault(); ctx.addProtectedPath(protectedInput.value); protectedInput.value = ""; } },
+      h("div", { class: "field", style: { flex: "1" } },
+        h("label", { class: "visually-hidden", for: "add-protected-path", text: "Path to protect" }),
+        protectedInput,
+      ),
+      h("button", { type: "submit", class: "btn btn-sm btn-primary", disabled }, icon("plus", { size: 12 }), "Protect"),
+    ),
+    h("span", { class: "field-hint", text: "Commands or file changes that touch these folders always need your approval, even in Full access, and are refused in Read-only mode. Everything inside a protected folder counts." }),
+  ));
+
   const startupCard = settingsPanel("Startup", "Start the local service when you sign in to this device.", h("div", null,
     switchRow({
       id: "setting-startup",
@@ -1296,7 +1354,6 @@ export function renderSettings(ctx) {
     notice({ iconName: "info", message: "Startup is managed by the operating system. This toggle asks the service to update its own startup entry (HKCU Run on Windows, XDG autostart or a systemd user unit on Linux)." }),
   ));
 
-  const isWindows = (state.server?.platform ?? state.boot?.platform) === "win32";
   const addRootInput = h("input", { class: "input input-mono", id: "add-root-path", placeholder: isWindows ? "C:\\Users\\you\\projects" : "/home/you/projects", autocomplete: "off", spellcheck: "false", disabled });
   const rootsCard = settingsPanel("Allowed roots", "Folders the service may read or write inside. Projects are additional named roots.", h("div", { class: "settings-stack" },
     roots.length
@@ -1381,17 +1438,23 @@ export function renderSettings(ctx) {
       pairingCard,
       rootsCard,
     ),
-    h("details", { class: "settings-advanced" },
+    h("details", {
+      class: "settings-advanced",
+      // Keep it open across re-renders; otherwise every toggle inside collapses the section.
+      open: Boolean(state.settingsAdvancedOpen),
+      onToggle: (event) => { state.settingsAdvancedOpen = event.currentTarget.open; },
+    },
       h("summary", { class: "settings-advanced-summary" },
         h("span", { class: "settings-advanced-icon", "aria-hidden": "true" }, icon("settings", { size: 15 })),
         h("span", { class: "settings-advanced-copy" },
           h("strong", { text: "Advanced settings" }),
-        h("span", { text: "Execution policy, startup, MCP, service details, and browser install" }),
+        h("span", { text: "Execution policy, rules, startup, MCP, service details, and browser install" }),
         ),
         h("span", { class: "settings-advanced-indicator", "aria-hidden": "true" }, icon("chevronDown", { size: 14 })),
       ),
       h("div", { class: "settings-grid settings-advanced-grid" },
         executionCard,
+        rulesCard,
         startupCard,
         mcpCard,
         serviceCard,

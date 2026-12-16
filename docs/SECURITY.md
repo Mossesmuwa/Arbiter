@@ -131,13 +131,15 @@ Every command and every file mutation goes through the approval queue unless a n
 
 Even so, auto-approval is a deliberate reduction in human oversight. Enable it only if you understand the command patterns you run and the working directory scope.
 
-## Critical-risk block
+## Critical-risk commands
 
-`blockCritical` defaults to true. Before an approval card is created, `analyzeCommand()` classifies the command. If it is `critical`, Arbiter records `exec.blocked` and returns `blocked-critical`; there is no approve button for that request.
+Before anything runs, `analyzeCommand()` classifies the command. A `critical` command is **never** run automatically, in any access mode: it always produces an approval card flagged critical, sends a "CRITICAL" desktop notification, and waits for an explicit approval. "Approve for this session", saved allow rules and read-only auto-approval are ignored for it, so each one needs a fresh yes. Full access does not change this.
+
+If you would rather refuse critical commands without any card, set `"blockCritical": true` (Settings > Execution policy > "Refuse critical commands outright"). Arbiter then records `exec.blocked` and returns `blocked-critical`; there is no approve button for that request. The default is `false`.
 
 Critical patterns cover disk initialization/formatting, boot configuration, shadow-copy/backup deletion, shutdown/restart, Defender/firewall changes, encoded/dynamic execution (including short encoded-command flags), download-and-execute pipelines, credential access, event-log clearing, mass deletion of drives/system folders (including common `cmd` delete wrappers), and remote execution tools.
 
-This is a **pattern-based safety net**, not a malware classifier. It can be bypassed by obfuscation, aliases, custom scripts, or a command the model composes in an unexpected way. It should catch obvious catastrophes, not guarantee safety. Disabling it is not recommended.
+This is a **pattern-based safety net**, not a malware classifier. It can be bypassed by obfuscation, aliases, custom scripts, or a command the model composes in an unexpected way. It should catch obvious catastrophes, not guarantee safety. Treat every critical card as a real decision, and consider `blockCritical: true` on a machine you care about.
 
 ## Prompt injection and social engineering
 
@@ -148,7 +150,8 @@ What Arbiter does to reduce the blast radius:
 - Only fenced blocks explicitly tagged `arbiter` are considered; plain code fences are ignored.
 - A content script enables execution per conversation, and enabling agent mode performs a baseline scan so old commands in history are not replayed.
 - At most 5 commands per AI reply are queued, and they run sequentially with a visible result card for each.
-- Every command is approval-gated by default; critical patterns are blocked outright.
+- Every command is approval-gated by default; critical patterns always need an explicit approval, even in Full access (or are refused outright with `blockCritical`).
+- You can save deny rules and protected paths (see [ACCESS-MODES.md](ACCESS-MODES.md#command-rules-and-protected-paths)): a deny rule beats every mode, and protected folders such as `~/.ssh` always ask.
 - The approval card shows the command and `cwd`, not just a friendly description. The AI's `reason` is untrusted prose.
 - Automatic result follow-ups are throttled (8 per 10-minute window in the extension), which limits runaway loops.
 
@@ -209,7 +212,7 @@ If your threat model includes a hostile local user or hostile local software, Ar
 ## Hardening checklist
 
 - Keep `autoApproveReadOnly` off unless you have a specific, understood workflow.
-- Keep `blockCritical` on.
+- Consider `blockCritical: true` on a machine you care about, and keep the default protected paths (`~/.ssh`, `~/.aws`, ...).
 - Keep `allowedRoots` empty until you choose a project; do not add `C:\` or your entire profile.
 - Remove projects you no longer use.
 - Deny commands that read `.env`, credential stores, browser profiles, SSH keys, or password managers unless the task truly requires it.

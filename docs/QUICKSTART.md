@@ -1,6 +1,6 @@
-# Quick start
+# Quick start (Windows)
 
-A focused first-run guide for Arbiter 0.1.0 on Windows 10/11. For the full feature tour, see the [README](../README.md). For the release checklist, see [ACCEPTANCE.md](ACCEPTANCE.md).
+A focused first-run guide for Windows 10/11. **On Linux, follow the [README quick start](../README.md#5-minute-quickstart) instead** (one command: `curl -fsSL https://raw.githubusercontent.com/Mossesmuwa/arbiter/main/install.sh | bash -s -- --startup`); the pairing and first-command steps below apply to both. For the full feature tour, see the [README](../README.md). For the release checklist, see [ACCEPTANCE.md](ACCEPTANCE.md).
 
 ## What you need
 
@@ -95,7 +95,7 @@ With Agent mode on, the HUD's **Access** switch controls how much the AI can do 
 
 - **Ask** (default) — every command needs an approval card.
 - **Read** — only commands the risk engine marks low-risk and read-only run; anything that can change your PC is denied with a clear message and no card.
-- **Full** — commands run without a card. Critical-risk commands are still blocked, emergency stop still works, and every run is audited.
+- **Full** — commands run without a card. Critical-risk commands (disk wipes and the like) still stop, are flagged and wait for your approval; emergency stop still works, and every run is audited.
 
 The choice is saved per site, survives reloads, and can also be cycled from the keyboard with **Alt+Shift+A** (ignored while you are typing).
 
@@ -140,7 +140,7 @@ You should see the request, the approval decision, and the execution result. Sec
 | Port 17373 in use | Run `node src/index.js --port 18000`, set the same port in the extension, open the new panel URL |
 | No approval card appears | Agent mode must be on before the reply; the block must be tagged `arbiter`; only 5 blocks per reply are queued |
 | “Path is outside the allowed roots” | Add the folder as a root/project; relative paths resolve to the first root |
-| A command is rejected as critical | By design; review `src/engine/risk.js` and the `blockCritical` setting before changing it |
+| A critical command is waiting for approval | By design, even in Full access. Read the card, then approve or deny. Set `blockCritical: true` to refuse them outright instead |
 | Firefox refuses the XPI | Use `about:addons` → gear → **Install Add-on From File…**; unsigned add-ons cannot auto-install |
 
 ## Next steps

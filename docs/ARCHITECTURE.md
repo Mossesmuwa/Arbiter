@@ -34,7 +34,7 @@ This document describes how Arbiter 0.1.0 is put together: the processes, the me
 | Audit log | `src/engine/audit.js` | Append-only JSONL with rotation |
 | Platform contract | `src/platform/adapter.js` | Interface implemented by each OS |
 | Windows adapter | `src/platform/windows.js` | Tool discovery, spawn descriptors, process-tree kill, toasts, startup entry |
-| Linux adapter (experimental) | `src/platform/linux.js` | bash/node/python3/pwsh, process groups, `/proc` inspection, XDG/systemd startup |
+| Linux adapter | `src/platform/linux.js` | bash/node/python3/pwsh, process groups, `/proc` inspection, XDG/systemd startup |
 | Platform factory | `src/platform/factory.js` | Selects the adapter for the current OS; unknown platforms fail closed |
 | MCP bridge | `src/mcp/mcp-server.js` | stdio MCP server that acts as a WebSocket client of the local service |
 | Control panel | `public/` | Browser UI for approvals, runs, terminals, files, history, settings |
@@ -82,9 +82,9 @@ sequenceDiagram
   BG->>WS: exec.request
   WS->>EN: submitExec()
   EN->>EN: validate runtime, cwd, timeout, risk
-  alt critical-risk
+  alt critical-risk and blockCritical
     EN-->>WS: exec.denied (blocked-critical)
-  else needs approval
+  else needs approval (always, for critical)
     EN->>AP: create approval (5 min)
     EN-->>WS: approval.request
     WS-->>CS: approval.request
@@ -194,9 +194,12 @@ runtime valid/available?→ deny("invalid")
 command non-empty/len?  → deny("invalid")
 cwd resolves inside?    → deny("invalid")
 risk = analyzeCommand()
-critical and blockCritical? → deny("blocked-critical")
+deny rule matches?      → deny("rule")
 access "read" and not (risk low and readOnly)? → deny (no card)
-session approval hash?  → auto-approve (by: session)
+critical and blockCritical? → deny("blocked-critical")
+critical?               → ALWAYS an approval card (never auto-approved)
+protected path touched? → ALWAYS an approval card (denied in read mode)
+allow rule / session approval hash / read-only policy? → auto-approve
 access "full"?          → run without a card (still audited)
 autoApproveReadOnly and risk low+readOnly? → auto-approve (by: policy)
 otherwise               → create approval, wait for human
@@ -216,7 +219,7 @@ The checked-in `runtime` is passed to the platform adapter, which builds the act
 | `node` | `node -e <command>` for short code, or a temporary `.cjs` file for long/NUL-containing code |
 | `python` | `python -u -c <command>` or `python -u <tmp>.py`; falls back to `py -3` |
 
-On Linux (experimental), the adapter maps `bash` to `bash -lc`, `node` to `node -e` (or a temp `.mjs`), `python3` to `python3 -u -c`, and `pwsh` to the same wrapper shape when installed. Each run is `detached: true` and gets its own process group; timeout/cancel sends `SIGTERM` to the group, then `SIGKILL` after a grace period.
+On Linux, the adapter maps `bash` to `bash -lc`, `node` to `node -e` (or a temp `.mjs`), `python3` to `python3 -u -c`, and `pwsh` to the same wrapper shape when installed. Each run is `detached: true` and gets its own process group; timeout/cancel sends `SIGTERM` to the group, then `SIGKILL` after a grace period.
 
 Spawn options set `windowsHide` on Windows, remove `ARBITER_TOKEN` and `ARBITER_HOME` from the child environment, force Python UTF-8 and unbuffered output, and use `stdio: [ignore|pipe, pipe, pipe]`.
 
@@ -270,7 +273,7 @@ File mutations reuse the same queue. `FileService.executeMutation()` calls `engi
 
 ### Critical-risk policy
 
-`blockCritical` defaults to true. The engine calls `analyzeCommand()` before creating an approval. If the result is `critical`, it records `exec.blocked` and returns `blocked-critical` with no approval card. `risk.js` is intentionally conservative: unknown commands are at least medium, `cmd` is never auto-approvable, and `node`/`python` are always high risk.
+The engine calls `analyzeCommand()` before deciding anything. A `critical` result always forces an approval card (flagged critical, with a CRITICAL notification), even in Full access, and it skips session approvals, allow rules and read-only auto-approval. With `blockCritical: true` (default `false`) it instead records `exec.blocked` and returns `blocked-critical` with no card. `risk.js` is intentionally conservative: unknown commands are at least medium, `cmd` is never auto-approvable, and `node`/`python` are always high risk.
 
 ### Read-only auto-approval
 
@@ -291,9 +294,9 @@ With Agent mode on, the HUD exposes an **Access** selector for the current brows
 | --- | --- | --- |
 | **Ask each** | `ask` (default) | Every command needs an approval card. |
 | **Read-only** | `read` | Only commands the risk engine classifies as low-risk and read-only run. Anything that can change the PC is denied with a clear message and **no** card. |
-| **Full access** | `full` | Commands run without an approval card. Critical-risk commands are still blocked by `blockCritical`, and emergency stop still stops running work and denies new work. |
+| **Full access** | `full` | Commands run without an approval card, except critical-risk commands and anything touching a protected path, which still stop and wait for you (or are refused with `blockCritical`). Emergency stop still stops running work and denies new work. |
 
-Read-only applies the same `low` + `readOnly` test as `autoApproveReadOnly`, but does not require that setting and does not extend to `cmd`, Node, Python, or file/system mutations. Full access is still risk-classified first, so a critical command never reaches the spawn path, and audit logging still records every run (`exec.requested`, `exec.auto_approved`/`exec.finished`). The mode is per tab and resets to Ask each on reload; MCP and control-panel callers do not send an access mode and keep the normal approval policy.
+Read-only applies the same `low` + `readOnly` test as `autoApproveReadOnly`, but does not require that setting and does not extend to `cmd`, Node, Python, or file/system mutations. Full access is still risk-classified first, so a critical command never reaches the spawn path without an explicit approval, and audit logging still records every run (`exec.requested`, `exec.auto_approved`/`exec.finished`). The mode is per tab and resets to Ask each on reload; MCP and control-panel callers do not send an access mode and keep the normal approval policy.
 
 ## Emergency stop
 

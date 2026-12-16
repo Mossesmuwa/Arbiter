@@ -1,9 +1,9 @@
 # Installing Arbiter
 
 Arbiter 0.1.0 — human-approved execution for AI. A browser extension plus a local
-Node.js service on `127.0.0.1:17373`. This guide covers Windows 10/11, the
-reference platform. Linux support is experimental and documented separately in
-[LINUX.md](LINUX.md).
+Node.js service on `127.0.0.1:17373`. This guide covers Windows 10/11. Linux is
+fully supported and has its own one-command install: see the
+[README quick start](../README.md#5-minute-quickstart) and [LINUX.md](LINUX.md).
 
 This guide is served by the running service at
 <http://127.0.0.1:17373/download/guide>.
@@ -258,8 +258,8 @@ loopback traffic can break the panel and extension; allow loopback for `node`.
   `%USERPROFILE%\.arbiter\config.json`.
 - Every command and file mutation requires explicit approval by default. The
   optional read-only auto-approval is off unless enabled in Settings.
-- Critical-risk commands are blocked by default (`blockCritical: true`) and
-  cannot be approved from the card.
+- Critical-risk commands always need an explicit approval, even in Full access
+  (set `blockCritical: true` to refuse them outright instead).
 - Actions are recorded in the audit log at
   `%USERPROFILE%\.arbiter\audit.jsonl`, with secret patterns redacted by default.
   The service listens on loopback only and runs as your user, with no elevation.

@@ -32,7 +32,7 @@
     "dev": "node --watch src/index.js",
     "mcp": "node src/mcp/mcp-server.js",
     "runner": "node scripts/arbiter-runner.js",
-    "test": "node --test tests/unit.test.js tests/integration.test.js tests/platform-linux.test.js tests/risk-posix.test.js tests/extension-prompt.test.js tests/default-runtime.test.js tests/doctor.test.js tests/build-extension.test.js tests/access-modes.test.js tests/install-linux.test.js \"tests/runner-*.test.js\"",
+    "test": "node --test tests/unit.test.js tests/integration.test.js tests/platform-linux.test.js tests/risk-posix.test.js tests/extension-prompt.test.js tests/default-runtime.test.js tests/doctor.test.js tests/rules.test.js tests/build-extension.test.js tests/access-modes.test.js tests/install-linux.test.js \"tests/runner-*.test.js\"",
     "test:acceptance": "node scripts/acceptance-test.js",
     "check": "node scripts/check-syntax.js",
     "build:extension": "node scripts/build-extension.js",

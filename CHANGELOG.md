@@ -4,12 +4,9 @@ All notable changes to Arbiter are documented here. The format is based on [Keep
 
 ## Unreleased
 
-### Changed
-
-- **Critical commands now ask instead of being blocked.** Full access runs everything without a card except critical-risk actions, which stop, are flagged on the card, send a "CRITICAL" desktop notification and wait for your approval. Session approvals, allow rules and read-only auto-approval never apply to them. The old hard block is now opt-in with `"blockCritical": true`.
-
 ### Added
 
+- **Command rules and protected paths.** Save allow and deny rules (`git status*`, `git push*`) and mark folders as always-ask. A deny rule beats every mode; an allow rule only matches one plain command and never overrides Read-only, critical or protected. Protected folders (`~/.ssh`, `~/.aws`, ...) need approval even in Full access. Managed in Settings, covered by tests, documented in `docs/ACCESS-MODES.md`.
 - **Linux is first-class.** `bash` is the default runtime on Linux (`powershell` on Windows), announced by the service as `defaultRuntime` and used by the extension, control panel and MCP server. The extension's agent prompt is rendered per platform with the right paths, shell and examples.
 - **One-line Linux install** (`install.sh` at the repo root: `curl -fsSL …/install.sh | bash`), `arbiter doctor` (checks Node, shell, config, service and extension and says what to fix), and `arbiter update` / `arbiter uninstall` in the installed launcher. The README install procedure now covers Linux, Windows, Firefox and Chromium step by step.
 - `scripts/install.sh` and `scripts/uninstall.sh`: a per-user Linux installer (no root) with systemd `--user` or XDG autostart, a launcher on `PATH`, `--dry-run`, and an uninstaller that keeps `~/.arbiter` unless `--purge` is given.
@@ -20,6 +17,7 @@ All notable changes to Arbiter are documented here. The format is based on [Keep
 
 ### Changed
 
+- **Critical commands now ask instead of being blocked.** Full access runs everything without a card except critical-risk actions, which stop, are flagged on the card, send a "CRITICAL" desktop notification and wait for your approval. Session approvals, allow rules and read-only auto-approval never apply to them. The old hard block is now opt-in with `"blockCritical": true`.
 - **New look across the control panel, in-page HUD, popup and settings page.** One graphite-and-signal-amber palette with mint for success, flat surfaces instead of glass and glow, solid buttons, monospace path-style headings, and purposeful motion (staggered page entrances, spring-in approval cards and toasts, a sweep bar and live caret on running commands). All motion respects `prefers-reduced-motion`.
 - Control panel: collapsible sidebar (icon rail, remembered), copy button on every command block, and empty "Reason" rows are hidden.
 - HUD activity list: collapsible command cards that auto-collapse after a clean exit with a one-line summary (exit code, time, line count), live elapsed time while running, search and Running/Failed filters, "Clear finished", Copy/Expand output buttons, and a pulsing pill while commands run.
@@ -27,6 +25,7 @@ All notable changes to Arbiter are documented here. The format is based on [Keep
 
 ### Fixed
 
+- The Settings "Advanced" section no longer collapses every time you change a setting inside it.
 - **Access modes now apply to everything.** Full access and Read-only previously affected only commands, so file changes and system actions still showed approval cards in Full access. The service now applies the mode to commands, terminals, file operations and system actions; unknown or missing modes fall back to Ask.
 - Test helpers no longer assume PowerShell when running `bash`, and the privilege test accounts for running as root.
 

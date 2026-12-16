@@ -257,8 +257,11 @@ export class ExecutionEngine extends EventEmitter {
     if (access === 'read') {
       return { decision: 'approve', by: 'policy', note: 'Read-only access mode', scope: 'once', auto: true };
     }
+    if (policy.protectedHit) {
+      payload = { ...payload, risk: { ...payload.risk, reasons: [...(payload.risk?.reasons || []), `Touches protected path ${policy.protectedHit}`] } };
+    }
     const hash = approvalHash(payload);
-    if (!critical && this.sessionAllowed(payload, hash)) {
+    if (!critical && !policy.protectedHit && this.sessionAllowed(payload, hash)) {
       return { decision: 'approve', by: 'session', note: 'Approved for this session', scope: 'session', auto: true };
     }
     const made = this.createApproval({ ...payload, hash });

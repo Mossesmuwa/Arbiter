@@ -40,6 +40,9 @@ const VIEW_BUILDERS = {
 const DEFAULT_CONFIG = {
   autoApproveReadOnly: false,
   defaultAccess: "ask",
+  blockCritical: false,
+  commandRules: [],
+  protectedPaths: [],
   allowedRoots: [],
   projects: [],
   notifications: true,
@@ -149,6 +152,10 @@ const ctx = {
   removeProject,
   addRoot,
   removeRoot,
+  addRule,
+  removeRule,
+  addProtectedPath,
+  removeProtectedPath,
   setConfig,
   saveTimeout,
   saveConcurrency,
@@ -499,6 +506,11 @@ function normalizeConfig(raw) {
   return {
     autoApproveReadOnly: Boolean(source.autoApproveReadOnly ?? DEFAULT_CONFIG.autoApproveReadOnly),
     defaultAccess: ["ask", "read", "full"].includes(source.defaultAccess) ? source.defaultAccess : DEFAULT_CONFIG.defaultAccess,
+    blockCritical: source.blockCritical === true,
+    commandRules: asArray(source.commandRules)
+      .filter((item) => isObject(item) && (item.effect === "allow" || item.effect === "deny") && typeof item.pattern === "string" && item.pattern.trim())
+      .map((item) => ({ effect: item.effect, pattern: item.pattern.trim() })),
+    protectedPaths: asArray(source.protectedPaths).filter((item) => typeof item === "string" && item.trim()).map((item) => item.trim()),
     allowedRoots: asArray(source.allowedRoots).filter((item) => typeof item === "string" && item.trim()).map((item) => item.trim()),
     projects: asArray(source.projects).filter((item) => isObject(item) && typeof item.path === "string" && item.path.trim()).map((item) => ({
       name: toText(item.name, basename(item.path)),
@@ -1988,6 +2000,46 @@ function addRoot(path) {
   const next = [...state.config.allowedRoots, value];
   setConfig({ allowedRoots: next }, { message: "Allowed root added" });
   window.setTimeout(() => sendSafe("fs.roots"), 700);
+}
+
+function addRule(effect, pattern) {
+  const value = toText(pattern).replace(/\s+/g, " ").trim();
+  if (effect !== "allow" && effect !== "deny") return;
+  if (!value) {
+    toast({ tone: "warning", title: "Enter a command pattern", message: "For example git status, or git push* to match anything starting with git push." });
+    return;
+  }
+  if (value.length > 300) {
+    toast({ tone: "warning", title: "Pattern too long", message: "Use at most 300 characters." });
+    return;
+  }
+  if (state.config.commandRules.some((rule) => rule.effect === effect && rule.pattern === value)) {
+    toast({ tone: "info", title: "Rule already exists", message: value, timeout: 3000 });
+    return;
+  }
+  setConfig({ commandRules: [...state.config.commandRules, { effect, pattern: value }] }, { message: effect === "deny" ? "Deny rule added" : "Allow rule added" });
+}
+
+function removeRule(rule) {
+  const next = state.config.commandRules.filter((item) => !(item.effect === rule.effect && item.pattern === rule.pattern));
+  setConfig({ commandRules: next }, { message: "Rule removed" });
+}
+
+function addProtectedPath(path) {
+  const value = toText(path).trim();
+  if (!value) {
+    toast({ tone: "warning", title: "Enter a path", message: "For example ~/.ssh or /etc/secrets. Everything inside it is protected too." });
+    return;
+  }
+  if (state.config.protectedPaths.includes(value)) {
+    toast({ tone: "info", title: "Already protected", message: value, timeout: 3000 });
+    return;
+  }
+  setConfig({ protectedPaths: [...state.config.protectedPaths, value] }, { message: "Protected path added" });
+}
+
+function removeProtectedPath(path) {
+  setConfig({ protectedPaths: state.config.protectedPaths.filter((item) => item !== path) }, { message: "Protected path removed" });
 }
 
 async function removeRoot(path) {

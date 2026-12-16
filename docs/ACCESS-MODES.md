@@ -63,3 +63,28 @@ an unrecognised mode is always Ask, so a typo can never widen access. Setting
 the default to Full access means any paired client that sends no mode runs
 without approval cards (critical actions still wait for your approval), so only do that on a
 machine and with clients you trust.
+
+## Command rules and protected paths
+
+Answer a question once instead of forever. Both live in **Settings > Advanced >
+Rules and protected paths**, or in `config.json` (`commandRules`,
+`protectedPaths`). Only the control panel can change them; an AI client cannot.
+
+**Command rules** match the command text, with `*` as a wildcard (whole-string
+match, whitespace collapsed):
+
+| Rule | Effect |
+| --- | --- |
+| `deny` `git push*` | Refused in every mode, including Full access. It also matches any single part of a chained command, so `ls && git push` is refused too. |
+| `allow` `git status*` | Skips the approval card in Ask mode, but only for one plain command. `git status; echo x`, pipes, redirects and `$(...)` still ask. |
+
+An allow rule never overrides Read-only mode, a critical command or a protected
+path. Deny wins over allow.
+
+**Protected paths** (default: `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`,
+`~/.config/gcloud`, `~/.arbiter`, `~/.netrc`, `~/.git-credentials`) always need
+your approval when a command or a file action touches them, even in Full
+access, and are refused in Read-only mode. Everything inside a protected folder
+counts. For commands this is a best-effort text match (`~/.ssh`, `$HOME/.ssh`
+and the absolute path are recognised; `cd ~ && cat .ssh/id_rsa` is not), so
+treat it as a safety net, not a sandbox. File tools check exact resolved paths.

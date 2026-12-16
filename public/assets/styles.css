@@ -2582,3 +2582,7 @@ body[data-emergency="true"] .topbar { border-bottom-color: rgba(255, 92, 92, 0.2
 .kbd, kbd { background: var(--panel-2); border-color: var(--line-strong); }
 .approval-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); }
 .approval-actions { flex-wrap: wrap; row-gap: 8px; }
+
+/* Rules list: deny rules read as clearly dangerous, allow rules as calm. */
+.chip-deny { border-color: var(--danger-line); color: var(--danger); background: var(--danger-soft); font-family: var(--font-mono); }
+.chip-deny, .root-row > .chip { flex: none; }

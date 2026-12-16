@@ -1,9 +1,10 @@
 # Linux notes: the runner
 
-Windows is the reference platform. Linux is **experimental**: exercised by CI
-(`ubuntu-latest`, Node 20/22) and suitable for headless/protocol use, not yet
-validated on real desktops. See [LINUX.md](LINUX.md) for the platform adapter;
-this page covers the runner specifically (`src/runner/*`).
+Linux is a first-class platform, exercised by CI (`ubuntu-latest`, Node 20/22).
+The desktop helpers (clipboard, screenshot, notifications) depend on your
+session and have not been validated on every desktop. See [LINUX.md](LINUX.md)
+for installing and the platform adapter; this page is a technical reference for
+the runner (`src/runner/*`).
 
 Everything below describes what the code does today, including the gaps.
 
