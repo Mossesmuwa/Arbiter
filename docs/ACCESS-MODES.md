@@ -9,7 +9,7 @@ system actions alike.
 | --- | --- | --- |
 | **Ask** (default) | Every action shows an approval card. You can approve once, approve for the session, or deny. | You want to see everything before it runs. |
 | **Read-only** | Provably read-only, low-risk actions run immediately. Everything else is refused before it reaches an approval card. | You want the AI to look around (list, read, search, `git status`) without any chance of changing the machine. |
-| **Full access** | Actions run immediately with no approval card. **Critical-risk actions are still blocked.** | You trust the task and want the AI to work at full speed. |
+| **Full access** | Actions run immediately with no approval card. **Really dangerous (critical-risk) actions still stop, are flagged, notify you, and wait for your approval.** | You trust the task and want the AI to work at full speed. |
 
 Anything that is not exactly `ask`, `read` or `full` (missing, misspelled,
 wrong case aside) is treated as **Ask**. A client that forgets to send a mode
@@ -24,10 +24,17 @@ can never accidentally get more access.
 | `fs.read`, `fs.list`, `fs.search` | no card needed | runs | runs |
 | `fs.write`, `fs.patch`, mkdir, move, copy, delete | card | refused | runs |
 | System actions (screenshot, clipboard read/write, open URL/path, terminate process) | card | refused | runs |
-| Critical risk (`rm -rf /`, `mkfs`, `curl … \| sh`, fork bombs, …) | card, flagged critical | refused | **blocked** |
+| Critical risk (`rm -rf /`, `mkfs`, `curl … \| sh`, fork bombs, …) | card, flagged critical | refused | **card, flagged critical** (never auto-approved) |
 
-"Critical blocked in Full access" follows the `blockCritical` setting, which is
-on by default. The emergency stop always wins over every mode.
+In Full access a critical action is never run automatically: it shows an
+approval card marked **critical** with the reason "Full access still needs your
+approval for this one", and you get a desktop notification. "Approve for this
+session" and saved allow rules are ignored for critical actions, so every one
+needs a fresh yes from you. Everything else in Full access just runs.
+
+If you would rather refuse critical actions outright (no card at all), set
+`"blockCritical": true` in `config.json`. The emergency stop always wins over
+every mode.
 
 ## How "read-only" is decided
 
@@ -54,5 +61,5 @@ MCP and scripts*) or put `"defaultAccess": "read"` / `"full"` in
 `~/.arbiter/config.json`. A request that names a mode always uses that mode, and
 an unrecognised mode is always Ask, so a typo can never widen access. Setting
 the default to Full access means any paired client that sends no mode runs
-without approval cards (critical actions stay blocked), so only do that on a
+without approval cards (critical actions still wait for your approval), so only do that on a
 machine and with clients you trust.

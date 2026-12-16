@@ -79,12 +79,43 @@ test('full access: commands run without an approval card', async () => {
   assert.ok(fs.existsSync(path.join(service.workspace, 'made.txt')), 'the command really ran');
 });
 
-test('full access: critical commands stay blocked', { skip: IS_WIN }, async () => {
-  for (const command of ['mkfs.ext4 /dev/sda1', 'rm -rf /*', 'dd if=/dev/zero of=/dev/sda']) {
+// Only genuinely dangerous commands interrupt Full access. These commands merely
+// print a destructive-looking string, so they are harmless even if the policy
+// ever regressed and one of them ran.
+const CRITICAL_LOOKING = "echo 'mkfs.ext4 /dev/sda1'";
+
+test('full access: a critical command stops, is flagged, and waits for you', { skip: IS_WIN }, async () => {
+  const { terminal, approvals } = await exec(CRITICAL_LOOKING, 'full');
+  assert.equal(terminal.type, 'pending', 'full access must not auto-run a critical command');
+  assert.equal(approvals.length, 1);
+  assert.equal(approvals[0].risk.level, 'critical');
+  assert.ok(
+    approvals[0].risk.reasons.some((reason) => /critical/i.test(reason) && /full access/i.test(reason)),
+    'the card explains why Full access still asked',
+  );
+  client.send({ type: 'approval.decision', approvalId: approvals[0].approvalId, decision: 'deny' });
+});
+
+test('full access: approving the critical card runs it, and the approval is not remembered', { skip: IS_WIN }, async () => {
+  const first = await exec(CRITICAL_LOOKING, 'full');
+  assert.equal(first.terminal.type, 'pending');
+  const exit = client.waitFor(
+    (m) => m.type === 'exec.exit' && m.requestId === first.requestId,
+    { from: first.from, label: 'approved critical exit', timeoutMs: 20_000 },
+  );
+  client.send({ type: 'approval.decision', approvalId: first.approvals[0].approvalId, decision: 'approve', scope: 'session' });
+  assert.equal((await exit).code, 0);
+
+  const again = await exec(CRITICAL_LOOKING, 'full');
+  assert.equal(again.terminal.type, 'pending', 'even "approve for session" never auto-approves a critical command');
+  client.send({ type: 'approval.decision', approvalId: again.approvals[0].approvalId, decision: 'deny' });
+});
+
+test('full access: everything that is not critical still runs without a card', { skip: IS_WIN }, async () => {
+  for (const command of ['echo hello', 'touch noncritical.txt', 'rm -rf ./does-not-exist-dir']) {
     const { terminal, approvals } = await exec(command, 'full');
-    assert.equal(terminal.type, 'exec.denied', command);
-    assert.equal(terminal.reason, 'blocked-critical', command);
     assert.equal(approvals.length, 0, command);
+    assert.equal(terminal.type, 'exec.exit', command);
   }
 });
 

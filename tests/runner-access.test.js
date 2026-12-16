@@ -116,7 +116,7 @@ if (!IS_WIN) {
   });
 
   test('runner access: blockCritical denies a critical full-access command', { timeout: 60_000 }, async (t) => {
-    const env = await makeRunner();
+    const env = await makeRunner({ blockCritical: true });
     assert.equal(env.config.blockCritical, true);
     t.after(() => env.close());
 

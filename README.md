@@ -108,8 +108,8 @@ The extension renders each run as a result card in the conversation and, when co
 | **Connection** | Firefox extension and Chromium build (Brave/Chrome/Edge), loopback WebSocket (`ws://127.0.0.1:17373/ws`), token pairing, reconnect logic, origin checks |
 | **Execution** | Windows: PowerShell 5.1/7, `cmd`, Node.js, Python. Linux: `bash` (default), Node.js, `python3`, `pwsh`. Streamed stdout/stderr; exit codes; timeouts (1 s–30 min, default 2 min); process-tree cancel |
 | **Approvals** | Per-command approval, approve once or for the exact command this session, deny, 5-minute timeout, native toast notifications, first decision wins |
-| **Access modes** | **Ask** (approval card for everything), **Read-only** (only provably read-only actions run), **Full access** (no cards; critical actions still blocked). Enforced by the service for commands, terminals, file changes and system actions — see [docs/ACCESS-MODES.md](docs/ACCESS-MODES.md) |
-| **Safety** | Critical-risk block by default, POSIX- and Windows-aware risk scoring, read-only auto-approval, global emergency stop, path sandbox for file tools, secret redaction in persisted logs |
+| **Access modes** | **Ask** (approval card for everything), **Read-only** (only provably read-only actions run), **Full access** (no cards; only really critical actions still stop and ask you). Enforced by the service for commands, terminals, file changes and system actions — see [docs/ACCESS-MODES.md](docs/ACCESS-MODES.md) |
+| **Safety** | Critical commands always need your explicit approval (optional hard block), POSIX- and Windows-aware risk scoring, read-only auto-approval, global emergency stop, path sandbox for file tools, secret redaction in persisted logs |
 | **Terminals** | Persistent sessions (up to 6) for dev servers, REPLs, watchers; stdin write, output replay, stop/restart; 24 h maximum lifetime |
 | **AI file tools** | The AI can read line ranges (`fs.read`), create or overwrite files (`fs.write`) and make exact-match edits (`fs.patch`) directly, so it does not have to shell out to `cat`/`sed`; writes follow the access mode |
 | **Workspace** | Read/list/write/mkdir/move/copy/delete, exact-match patch, regex/literal search, tree, stat, project roots, reveal in the file manager; mutations gated and path-guarded |
@@ -206,7 +206,7 @@ arbiter --print-token          # installed;  from a checkout: node src/index.js 
 1. Open the Arbiter toolbar popup and turn on the **Arbiter** switch. It is off by default, so the HUD won’t appear on pages unless you enable it.
 2. Open or reload your AI chat (for example Abliterator.ai).
 3. Click the Arbiter HUD and enable **Agent mode** for this conversation.
-4. Pick an **Access** mode in the HUD: **Ask** (approve every command), **Read** (read-only commands only), or **Full** (no cards, critical commands still blocked). One click, or **Alt+Shift+A** to cycle.
+4. Pick an **Access** mode in the HUD: **Ask** (approve every command), **Read** (read-only commands only), or **Full** (no cards; only critical commands still ask you). One click, or **Alt+Shift+A** to cycle.
 5. Send a request for work inside the project folder you allowed: *“Use Arbiter to list the files in `~/projects/arbiter` and show the Git status.”* (on Windows, use a path like `C:\Users\me\projects\arbiter`)
 6. The AI replies with an `arbiter` block. In Ask mode, review the approval card.
 7. Click **Approve**. Watch stdout/stderr stream into the card.
@@ -332,7 +332,7 @@ Arbiter is a local execution broker, not a sandbox or a security boundary agains
 - **Token handshake.** Every WebSocket client must send `hello` with the pairing token within 10 seconds. Tokens are compared in constant time; repeated failures are rate-limited.
 - **Origin checks.** WebSocket upgrades accept extension origins, loopback HTTP origins, and the Tauri origin. The control panel is served with a strict CSP and `X-Frame-Options: DENY`.
 - **Approval by default.** Commands and file mutations wait for an explicit human decision; the first decision wins. Timeouts deny.
-- **Critical block.** Known disk, boot, credential, firewall, and remote-code patterns are blocked before an approval card is shown.
+- **Critical commands always ask.** Known disk, boot, credential, firewall, and remote-code patterns are flagged critical, send a notification, and need your explicit approval in every mode that can run commands, including Full access. Set `blockCritical: true` to refuse them outright instead.
 - **Path guard.** File tools canonicalize paths (including symlinks) and reject anything outside configured allowed roots and projects.
 - **No elevation.** Arbiter runs as the logged-in user and does not request administrator rights.
 - **Audit log and redaction.** Persisted audit entries are append-only JSONL at `%USERPROFILE%\.arbiter\audit.jsonl`, with secret patterns redacted by default.
@@ -542,9 +542,9 @@ Check these in order:
 
 This is expected. Firefox release builds do not auto-install unsigned add-ons. Use `about:addons` → gear → **Install Add-on From File…** and select `dist\arbiter-extension.xpi`. For managed distribution, sign the XPI through Mozilla Add-ons or deploy it with an enterprise policy; Arbiter 0.1 does not include a signing step.
 
-### A command was blocked as critical
+### A critical command is waiting for approval
 
-Critical-risk commands are blocked by default and cannot be approved from the card. This is intentional. If you genuinely need one for a lab machine, review `src/engine/risk.js` and the `blockCritical` setting; do not disable it on a machine you care about.
+Critical-risk commands (disk, boot, credential, firewall and remote-code patterns) always stop and wait for you, even in Full access. Read the card, then approve or deny. "Approve for this session" is ignored for them, so each one needs a fresh yes. If you would rather refuse them without a card, set `"blockCritical": true` in `config.json`; they then fail with `blocked-critical`.
 
 ### PowerShell output looks garbled
 

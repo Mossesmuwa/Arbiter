@@ -177,9 +177,10 @@ export class ExecutionEngine extends EventEmitter {
       const detail = payload.kind === 'exec' || payload.kind === 'session'
         ? `${payload.command || ''}`
         : `${payload.path || ''}${payload.targetPath ? ` -> ${payload.targetPath}` : ''}`;
+      const isCritical = payload.risk?.level === 'critical';
       this.platform.notify({
-        title: 'Arbiter approval required',
-        message: `${payload.title || 'Action'}: ${detail}`,
+        title: isCritical ? 'CRITICAL: Arbiter needs your approval' : 'Arbiter approval required',
+        message: `${isCritical ? 'Dangerous action. ' : ''}${payload.title || 'Action'}: ${detail}`,
       }).catch(() => {});
     }
     return made;
@@ -239,22 +240,25 @@ export class ExecutionEngine extends EventEmitter {
       // it can reach an approval card.
       return { decision: 'deny', by: 'policy', note: READ_ONLY_MESSAGE, scope: 'once' };
     }
-    if (access === 'full' && !policy.protectedHit) {
-      if (this.config.blockCritical && payload.risk?.level === 'critical') {
-        return {
-          decision: 'deny',
-          by: 'policy',
-          note: 'Critical-risk actions are blocked by policy even in full access mode.',
-          scope: 'once',
-        };
-      }
+    const critical = payload.risk?.level === 'critical';
+    if (access === 'full' && critical && this.config.blockCritical) {
+      return {
+        decision: 'deny',
+        by: 'policy',
+        note: 'Critical-risk actions are blocked by policy even in full access mode.',
+        scope: 'once',
+      };
+    }
+    // Full access runs everything without a card EXCEPT critical actions and
+    // protected paths: those always stop and wait for a human.
+    if (access === 'full' && !policy.protectedHit && !critical) {
       return { decision: 'approve', by: 'full-access', note: 'Full access mode', scope: 'once', auto: true };
     }
     if (access === 'read') {
       return { decision: 'approve', by: 'policy', note: 'Read-only access mode', scope: 'once', auto: true };
     }
     const hash = approvalHash(payload);
-    if (this.sessionAllowed(payload, hash)) {
+    if (!critical && this.sessionAllowed(payload, hash)) {
       return { decision: 'approve', by: 'session', note: 'Approved for this session', scope: 'session', auto: true };
     }
     const made = this.createApproval({ ...payload, hash });
@@ -392,7 +396,8 @@ export class ExecutionEngine extends EventEmitter {
       return deny('read-only', READ_ONLY_MESSAGE);
     }
 
-    if (this.config.blockCritical && risk.level === 'critical') {
+    const critical = risk.level === 'critical';
+    if (this.config.blockCritical && critical) {
       this.audit.append({
         event: 'exec.blocked',
         requestId,
@@ -407,7 +412,7 @@ export class ExecutionEngine extends EventEmitter {
       });
       return deny(
         'blocked-critical',
-        'Critical-risk commands are blocked by policy. Enable "Allow critical commands" in Settings only if you understand the risk.',
+        'Critical-risk commands are blocked by your "Block critical commands" setting.',
       );
     }
     const spec = {
@@ -472,7 +477,16 @@ export class ExecutionEngine extends EventEmitter {
       };
     }
 
-    if (access === 'full' && !policy.protectedHit) {
+    if (access === 'full' && critical) {
+      // Full access trusts the AI with everything except really dangerous
+      // commands: those stop here, are flagged on the card and notify you.
+      approvalPayload.risk = {
+        ...risk,
+        reasons: [...(risk.reasons || []), 'Critical command: Full access still needs your approval for this one'],
+      };
+    }
+
+    if (access === 'full' && !policy.protectedHit && !critical) {
       this.audit.append({
         event: 'exec.auto_approved',
         requestId,
@@ -488,9 +502,9 @@ export class ExecutionEngine extends EventEmitter {
       };
     }
 
-    const allowedByRule = Boolean(policy.allow) && !policy.protectedHit;
-    const allowedBySession = !policy.protectedHit && this.sessionAllowed(approvalPayload, hash);
-    const allowedByPolicy = !policy.protectedHit && this.config.autoApproveReadOnly && isReadOnlyAllowed(risk);
+    const allowedByRule = Boolean(policy.allow) && !policy.protectedHit && !critical;
+    const allowedBySession = !policy.protectedHit && !critical && this.sessionAllowed(approvalPayload, hash);
+    const allowedByPolicy = !policy.protectedHit && !critical && this.config.autoApproveReadOnly && isReadOnlyAllowed(risk);
     const needsApproval = !allowedByRule && !allowedBySession && !allowedByPolicy;
     if (policy.protectedHit) approvalPayload.risk = { ...risk, reasons: [...(risk.reasons || []), `Touches protected path ${policy.protectedHit}`] };
 

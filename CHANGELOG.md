@@ -4,6 +4,10 @@ All notable changes to Arbiter are documented here. The format is based on [Keep
 
 ## Unreleased
 
+### Changed
+
+- **Critical commands now ask instead of being blocked.** Full access runs everything without a card except critical-risk actions, which stop, are flagged on the card, send a "CRITICAL" desktop notification and wait for your approval. Session approvals, allow rules and read-only auto-approval never apply to them. The old hard block is now opt-in with `"blockCritical": true`.
+
 ### Added
 
 - **Linux is first-class.** `bash` is the default runtime on Linux (`powershell` on Windows), announced by the service as `defaultRuntime` and used by the extension, control panel and MCP server. The extension's agent prompt is rendered per platform with the right paths, shell and examples.

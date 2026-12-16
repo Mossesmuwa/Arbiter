@@ -163,7 +163,8 @@ export class SessionManager extends EventEmitter {
       return deny('read-only', READ_ONLY_SESSION_MESSAGE);
     }
 
-    if (this.config.blockCritical && risk.level === 'critical') {
+    const critical = risk.level === 'critical';
+    if (this.config.blockCritical && critical) {
       this.audit.append({
         event: 'session.blocked',
         requestId,
@@ -177,7 +178,7 @@ export class SessionManager extends EventEmitter {
       });
       return deny(
         'blocked-critical',
-        'Critical-risk commands are blocked by policy. Enable "Allow critical commands" in Settings only if you understand the risk.',
+        'Critical-risk commands are blocked by your "Block critical commands" setting.',
       );
     }
 
@@ -209,7 +210,14 @@ export class SessionManager extends EventEmitter {
       client: payload.client,
     });
 
-    if (access === 'full' && !policy.protectedHit) {
+    if (access === 'full' && critical) {
+      payload.risk = {
+        ...risk,
+        reasons: [...(risk.reasons || []), 'Critical command: Full access still needs your approval for this one'],
+      };
+    }
+
+    if (access === 'full' && !policy.protectedHit && !critical) {
       this.audit.append({
         event: 'session.auto_approved',
         requestId,

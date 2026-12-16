@@ -252,26 +252,35 @@ export async function runAcceptance({ log = console.log } = {}) {
       assert.ok(!client.messages.slice(from).some((m) => m.type === 'approval.request' && m.requestId === second.requestId));
     });
 
-    await step('Critical-risk commands are blocked without an approval prompt', async () => {
-      const blockedId = randomUUID();
+    await step('Critical-risk commands stop and wait for explicit approval', async () => {
+      // The Linux command only *prints* a destructive-looking string, so it is
+      // harmless even if this policy ever regressed. The Windows one targets a
+      // path that does not exist. Either way the card is denied, never approved.
+      const criticalId = randomUUID();
       const from = client.messages.length;
       client.send({
         type: 'exec.request',
-        requestId: blockedId,
+        requestId: criticalId,
         runtime: SHELL_RUNTIME,
         command: shellCommand(
           'Remove-Item -Recurse -Force C:\\Windows\\arbiter-acceptance-does-not-exist',
-          'sudo shutdown -h now',
+          "echo 'mkfs.ext4 /dev/sda'",
         ),
         reason: 'Policy check',
+        access: 'full',
       });
-      const denied = await client.waitFor(
-        (m) => m.type === 'exec.denied' && m.requestId === blockedId,
-        { from, label: 'critical block', timeoutMs: 10_000 },
+      const card = await client.waitFor(
+        (m) => m.type === 'approval.request' && m.requestId === criticalId,
+        { from, label: 'critical approval card', timeoutMs: 10_000 },
       );
-      assert.equal(denied.reason, 'blocked-critical');
-      assert.ok(!client.messages.slice(from).some((m) => m.type === 'approval.request' && m.requestId === blockedId));
-      assert.ok(!client.messages.slice(from).some((m) => m.type === 'exec.started' && m.requestId === blockedId));
+      assert.equal(card.risk.level, 'critical');
+      assert.ok(!client.messages.slice(from).some((m) => m.type === 'exec.started' && m.requestId === criticalId), 'must not run before approval');
+      client.send({ type: 'approval.decision', approvalId: card.approvalId, decision: 'deny' });
+      await client.waitFor(
+        (m) => m.type === 'exec.denied' && m.requestId === criticalId,
+        { from, label: 'critical denied', timeoutMs: 10_000 },
+      );
+      assert.ok(!client.messages.slice(from).some((m) => m.type === 'exec.started' && m.requestId === criticalId));
     });
 
     await step('Persistent terminal: approval, initial command, stdin, and stop', async () => {
