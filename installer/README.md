@@ -2,9 +2,9 @@
 
 `scripts\build-installer.ps1` produces a per-user setup under `dist\`:
 
-- `dist\ArbiterSetup-0.1.0.exe` when Inno Setup (`ISCC.exe`) or Windows
+- `dist\ArbiterSetup-0.2.0.exe` when Inno Setup (`ISCC.exe`) or Windows
   IExpress is available.
-- `dist\ArbiterSetup-0.1.0.zip` as a last-resort fallback (`install.cmd` +
+- `dist\ArbiterSetup-0.2.0.zip` as a last-resort fallback (`install.cmd` +
   `payload.zip`).
 
 ## Files

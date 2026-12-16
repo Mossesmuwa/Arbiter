@@ -519,7 +519,7 @@
 
   function renderFooter() {
     const manifest = typeof api.runtime.getManifest === "function" ? api.runtime.getManifest() : null;
-    const version = (state && state.version) || (manifest && manifest.version) || "0.1.0";
+    const version = (state && state.version) || (manifest && manifest.version) || "0.2.0";
     ui.versionText.textContent = "v" + version;
   }
 

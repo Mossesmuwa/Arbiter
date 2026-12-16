@@ -1,7 +1,7 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-    Build dist\ArbiterSetup-0.1.0.exe (Inno Setup, then IExpress fallback).
+    Build dist\ArbiterSetup-0.2.0.exe (Inno Setup, then IExpress fallback).
 
 .DESCRIPTION
     Stages the runtime payload in installer\payload\, then:
@@ -12,7 +12,7 @@
     Nothing is claimed as built unless the output file exists afterwards.
 
 .PARAMETER Version
-    Product version. Defaults to 0.1.0.
+    Product version. Defaults to 0.2.0.
 
 .PARAMETER SkipPayload
     Reuse an existing installer\payload\ directory.
@@ -22,7 +22,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = '0.1.0',
+    [string]$Version = '0.2.0',
     [switch]$SkipPayload,
     [switch]$DryRun
 )

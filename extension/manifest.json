@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Arbiter - human-approved AI terminal",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Human-approved execution for AI. Connect AI chat sites to a local Arbiter service, approve commands, and stream real output.",
   "browser_specific_settings": {
     "gecko": {

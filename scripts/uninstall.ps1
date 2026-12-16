@@ -61,7 +61,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$script:Version = '0.1.0'
+$script:Version = '0.2.0'
 $script:Port = 17373
 if ($env:ARBITER_PORT -and $env:ARBITER_PORT -match '^\d+$') {
     $script:Port = [int]$env:ARBITER_PORT
@@ -272,7 +272,7 @@ function Stop-ArbiterService {
 # ---------------------------------------------------------------- start ------
 
 Write-Host ''
-Write-Host 'Arbiter uninstaller 0.1.0' -ForegroundColor Green
+Write-Host 'Arbiter uninstaller 0.2.0' -ForegroundColor Green
 if ($DryRun) { Write-Host 'DRY RUN: nothing will be changed.' -ForegroundColor Yellow }
 
 $script:TargetDir = Get-NormalizedPath $InstallDir

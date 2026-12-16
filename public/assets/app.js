@@ -17,7 +17,7 @@ import { ArbiterSocket } from "./ws.js";
 import { renderOverview, renderApprovals, renderRuns, renderFiles, renderHistory, renderSettings } from "./views.js";
 import { renderTerminals, normalizeTerminalSession } from "./terminals.js";
 
-const APP_VERSION = "0.1.0";
+const APP_VERSION = "0.2.0";
 const DEFAULT_PORT = 17373;
 const VIEW_META = {
   overview: { title: "Overview", eyebrow: "Command center" },

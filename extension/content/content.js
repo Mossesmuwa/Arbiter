@@ -270,7 +270,7 @@
   let hud = null;
   try {
     hud = ArbiterHUD.createHud({
-      version: "0.1.0",
+      version: "0.2.0",
       callbacks: {
         onDecision: (approvalId, decision, scope) => decide(approvalId, decision, scope),
         onCancel: (requestId) => cancelRun(requestId),

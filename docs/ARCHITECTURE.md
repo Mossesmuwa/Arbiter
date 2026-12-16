@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes how Arbiter 0.1.0 is put together: the processes, the message flow, the execution engine, the approval model, and the seams that future work can extend.
+This document describes how Arbiter 0.2.0 is put together: the processes, the message flow, the execution engine, the approval model, and the seams that future work can extend.
 
 - Product overview and quick start: [README](../README.md)
 - Wire protocol: [PROTOCOL.md](PROTOCOL.md)
@@ -506,8 +506,8 @@ The panel opens a WebSocket with role `control`, stores the token in `sessionSto
 
 `scripts/build-installer.ps1` stages `installer/payload/` and builds:
 
-- `dist/ArbiterSetup-0.1.0.exe` with Inno Setup 6 (`installer/arbiter.iss`) or an IExpress fallback;
-- `dist/ArbiterSetup-0.1.0.zip` as a last-resort fallback.
+- `dist/ArbiterSetup-0.2.0.exe` with Inno Setup 6 (`installer/arbiter.iss`) or an IExpress fallback;
+- `dist/ArbiterSetup-0.2.0.zip` as a last-resort fallback.
 
 The Inno script installs per-user (`PrivilegesRequired=lowest`) to `%LOCALAPPDATA%\Programs\Arbiter`, creates Start Menu shortcuts, writes an HKCU `Run` entry for optional startup, and registers an uninstaller. `scripts/install.ps1` performs the copy, hidden launcher, shortcut, startup, and uninstall-entry work from a checkout; `scripts/uninstall.ps1` stops the service and removes installation artifacts. The EXE uninstaller removes program files and the startup entry; it does not delete `%USERPROFILE%\.arbiter` (see the checklist in [ACCEPTANCE.md](ACCEPTANCE.md)).
 

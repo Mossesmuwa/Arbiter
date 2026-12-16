@@ -15,7 +15,7 @@ A focused first-run guide for Windows 10/11. **On Linux, follow the [README quic
 ### Option A — installer (recommended)
 
 ```powershell
-.\dist\ArbiterSetup-0.1.0.exe
+.\dist\ArbiterSetup-0.2.0.exe
 ```
 
 This installs per-user to `%LOCALAPPDATA%\Programs\Arbiter`, creates a Start Menu shortcut, and offers optional run-at-login. No administrator prompt.
@@ -41,7 +41,7 @@ Verify:
 Invoke-RestMethod http://127.0.0.1:17373/health
 ```
 
-You want `name: arbiter`, `version: 0.1.0`, and `emergency.engaged: false`.
+You want `name: arbiter`, `version: 0.2.0`, and `emergency.engaged: false`.
 
 Fresh installs intentionally start with **no allowed folders**. In **Settings → Allowed roots**, add only the project folder you want Arbiter to work inside. Until you choose one, file tools and command working directories stay unavailable. Existing saved roots are preserved on upgrade.
 
@@ -126,7 +126,7 @@ You should see the request, the approval decision, and the execution result. Sec
 | Temporary command files | `%USERPROFILE%\.arbiter\tmp` |
 | Control panel | `http://127.0.0.1:17373/` |
 | Extension package | `dist\arbiter-extension.xpi` |
-| Installer | `dist\ArbiterSetup-0.1.0.exe` |
+| Installer | `dist\ArbiterSetup-0.2.0.exe` |
 
 `ARBITER_HOME` overrides the data directory. `--data-dir` overrides it for one process.
 

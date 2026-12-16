@@ -2,7 +2,7 @@
 
 Arbiter runs commands that an AI proposed on your machine, after you approve them. That is a powerful arrangement, and the security model needs to be stated plainly: Arbiter is a **local approval broker**, not a sandbox, antivirus, or privilege boundary.
 
-This document covers the threat model, the controls in 0.1.0, prompt-injection risks, and the things Arbiter does **not** protect against.
+This document covers the threat model, the controls in 0.2.0, prompt-injection risks, and the things Arbiter does **not** protect against.
 
 Related reading:
 

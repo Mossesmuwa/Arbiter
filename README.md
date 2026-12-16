@@ -6,7 +6,7 @@
 
 Arbiter connects the AI chat you already use to a real terminal on your own machine — without handing the model the keys. The AI proposes commands in a tagged `arbiter` code block. You see the exact command, working directory, risk level, and reason, then approve or deny it. Arbiter runs it locally and streams the real output back into the conversation.
 
-> **Release status: v0.1.0.** Windows 10/11 is the reference platform for desktop integration. **Linux is supported** for the service, MCP server, browser extension and control panel (`bash` is the default runtime, with a per-user installer); desktop helpers such as clipboard and screenshots are best-effort and have not been validated on every desktop — see [docs/LINUX.md](docs/LINUX.md). CI runs the full suite on Ubuntu and Windows (Node 20/22). The Firefox extension, Chromium build (Brave/Chrome/Edge), local Node.js service, MCP server, control panel, and per-user installer are included. The Tauri desktop shell in `desktop/` is a scaffold that has **not** been compiled or shipped. See [Roadmap](#roadmap).
+> **Release status: v0.2.0.** Windows 10/11 is the reference platform for desktop integration. **Linux is supported** for the service, MCP server, browser extension and control panel (`bash` is the default runtime, with a per-user installer); desktop helpers such as clipboard and screenshots are best-effort and have not been validated on every desktop — see [docs/LINUX.md](docs/LINUX.md). CI runs the full suite on Ubuntu and Windows (Node 20/22). The Firefox extension, Chromium build (Brave/Chrome/Edge), local Node.js service, MCP server, control panel, and per-user installer are included. The Tauri desktop shell in `desktop/` is a scaffold that has **not** been compiled or shipped. See [Roadmap](#roadmap).
 
 [Quick start](#5-minute-quickstart) · [Install guide](docs/INSTALL.md) · [Linux](docs/LINUX.md) · [Brave/Chrome](docs/BROWSERS.md) · [Architecture](#architecture) · [Security](docs/SECURITY.md) · [Acceptance tests](docs/ACCEPTANCE.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
@@ -159,7 +159,7 @@ After installing, the `arbiter` command is available (add `~/.local/bin` to your
 **Windows** — run the per-user installer. It needs no administrator rights and offers optional run-at-login:
 
 ```powershell
-.\dist\ArbiterSetup-0.1.0.exe
+.\dist\ArbiterSetup-0.2.0.exe
 ```
 
 It installs to `%LOCALAPPDATA%\Programs\Arbiter`. From a checkout you can also run `npm install` then `npm run install:user`, and start the service with `node src/index.js` (or the Start Menu shortcut).
@@ -435,7 +435,7 @@ arbiter/
 | `npm run install:user` | Per-user install from the checkout |
 | `npm run uninstall:user` | Per-user uninstall from the checkout |
 
-The installer build (`scripts/build-installer.ps1`) produces `dist/ArbiterSetup-0.1.0.exe` with Inno Setup 6 or an IExpress fallback. If neither tool is available, it produces a ZIP fallback and does not claim an EXE that was not built.
+The installer build (`scripts/build-installer.ps1`) produces `dist/ArbiterSetup-0.2.0.exe` with Inno Setup 6 or an IExpress fallback. If neither tool is available, it produces a ZIP fallback and does not claim an EXE that was not built.
 
 ## Testing
 

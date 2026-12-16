@@ -1,6 +1,6 @@
 # Installing Arbiter
 
-Arbiter 0.1.0 — human-approved execution for AI. A browser extension plus a local
+Arbiter 0.2.0 — human-approved execution for AI. A browser extension plus a local
 Node.js service on `127.0.0.1:17373`. This guide covers Windows 10/11. Linux is
 fully supported and has its own one-command install: see the
 [README quick start](../README.md#5-minute-quickstart) and [LINUX.md](LINUX.md).
@@ -37,7 +37,7 @@ upgrade.
 Run:
 
 ```powershell
-.\dist\ArbiterSetup-0.1.0.exe
+.\dist\ArbiterSetup-0.2.0.exe
 ```
 
 What it does (per `scripts/install.ps1` and `installer/install.cmd`):
@@ -58,7 +58,7 @@ self-extracting package that runs `install.cmd` (which unpacks `payload.zip` to
 `%TEMP%` and calls `install.ps1`). `installer\arbiter.iss` is a real Inno Setup 6
 script, but it is only used when `ISCC.exe` is installed at build time; otherwise
 `scripts\build-installer.ps1` falls back to IExpress, and finally to
-`dist\ArbiterSetup-0.1.0.zip`. Build with:
+`dist\ArbiterSetup-0.2.0.zip`. Build with:
 
 ```powershell
 npm run build:installer

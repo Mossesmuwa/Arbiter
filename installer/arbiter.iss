@@ -5,7 +5,7 @@
 ; /DMyAppVersion=<version> when needed.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.0"
+  #define MyAppVersion "0.2.0"
 #endif
 
 #define MyAppName "Arbiter"
@@ -33,7 +33,7 @@ WizardStyle=modern
 AllowNoIcons=yes
 UninstallDisplayName={#MyAppName}
 UninstallDisplayIcon={sys}\shell32.dll
-VersionInfoVersion=0.1.0.0
+VersionInfoVersion=0.2.0.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} Setup
 VersionInfoProductName={#MyAppName}

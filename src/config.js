@@ -7,7 +7,7 @@ import { expandPath, normalizeForCompare } from './util/paths.js';
 import { DEFAULT_PROTECTED_PATHS, normalizeProtectedPaths, normalizeRules } from './engine/rules.js';
 
 export const APP_NAME = 'arbiter';
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '0.2.0';
 export const PROTOCOL_VERSION = 1;
 
 const here = path.dirname(fileURLToPath(import.meta.url));

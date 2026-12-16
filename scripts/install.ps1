@@ -58,7 +58,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $script:Product = 'Arbiter'
-$script:Version = '0.1.0'
+$script:Version = '0.2.0'
 $script:StepNumber = 0
 # Resolve the port in a single assignment: $script:Port and the $Port
 # parameter are the same script-scope variable, so assigning the default
@@ -402,7 +402,7 @@ function Set-UninstallEntry {
 # ---------------------------------------------------------------- start ------
 
 Write-Host ''
-Write-Host 'Arbiter installer 0.1.0' -ForegroundColor Green
+Write-Host 'Arbiter installer 0.2.0' -ForegroundColor Green
 Write-Host 'Human-approved execution for AI.' -ForegroundColor DarkGray
 if ($DryRun) { Write-Host 'DRY RUN: no files, registry values or shortcuts will be changed.' -ForegroundColor Yellow }
 

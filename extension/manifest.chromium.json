@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "minimum_chrome_version": "116",
   "name": "Arbiter - human-approved AI terminal",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Human-approved execution for AI. Connect AI chat sites to a local Arbiter service, approve commands, and stream real output.",
   "background": {
     "service_worker": "background.chromium.js"

@@ -4,6 +4,8 @@ All notable changes to Arbiter are documented here. The format is based on [Keep
 
 ## Unreleased
 
+## 0.2.0 — 2026-12-16
+
 ### Added
 
 - **Command rules and protected paths.** Save allow and deny rules (`git status*`, `git push*`) and mark folders as always-ask. A deny rule beats every mode; an allow rule only matches one plain command and never overrides Read-only, critical or protected. Protected folders (`~/.ssh`, `~/.aws`, ...) need approval even in Full access. Managed in Settings, covered by tests, documented in `docs/ACCESS-MODES.md`.
@@ -41,6 +43,12 @@ All notable changes to Arbiter are documented here. The format is based on [Keep
 - Fresh installs start with no allowed folders; choose a project explicitly before Arbiter can browse files or run commands. Existing configured roots are preserved.
 - Removing the final allowed root now cleanly disables workspace access, and the dashboard explains what to do next.
 - Package metadata now describes Arbiter as a local execution bridge rather than Windows-only.
+
+### Upgrade notes
+
+- **Behaviour change:** critical commands no longer fail with `blocked-critical` by default. They now stop and wait for your approval, even in Full access. If you relied on the hard block, set `"blockCritical": true` in `config.json` (or turn on "Refuse critical commands outright" in Settings).
+- **New default:** `~/.ssh`, `~/.aws` and similar folders are protected, so commands or file actions that touch them now ask even in Full access. Edit the list in Settings, or set `"protectedPaths": []` to turn it off.
+- The Firefox `.xpi` and Chromium build are **unsigned**. See the README for how to load them.
 
 ## 0.1.0 — 2026-12-13
 

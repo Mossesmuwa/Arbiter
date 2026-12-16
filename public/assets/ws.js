@@ -9,7 +9,7 @@ export class ArbiterSocket {
     token,
     port,
     clientId,
-    clientVersion = "0.1.0",
+    clientVersion = "0.2.0",
     onMessage = () => {},
     onStatus = () => {},
     onLatency = () => {},
