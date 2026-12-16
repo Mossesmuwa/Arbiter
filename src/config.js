@@ -4,6 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { expandPath, normalizeForCompare } from './util/paths.js';
+import { DEFAULT_PROTECTED_PATHS, normalizeProtectedPaths, normalizeRules } from './engine/rules.js';
 
 export const APP_NAME = 'arbiter';
 export const APP_VERSION = '0.1.0';
@@ -30,6 +31,8 @@ const DEFAULTS = Object.freeze({
   projects: [],
   autoApproveReadOnly: false,
   defaultAccess: 'ask',
+  commandRules: [],
+  protectedPaths: DEFAULT_PROTECTED_PATHS,
   blockCritical: true,
   redactAudit: true,
   notifications: true,
@@ -259,6 +262,8 @@ export class Config {
       projects: normalizeProjects(merged.projects),
       autoApproveReadOnly: Boolean(merged.autoApproveReadOnly),
       defaultAccess: normalizeDefaultAccess(merged.defaultAccess),
+      commandRules: normalizeRules(merged.commandRules),
+      protectedPaths: normalizeProtectedPaths(merged.protectedPaths),
       blockCritical: merged.blockCritical !== false,
       redactAudit: merged.redactAudit !== false,
       notifications: Boolean(merged.notifications),
@@ -304,6 +309,8 @@ export class Config {
   get projects() { return this.data.projects; }
   get autoApproveReadOnly() { return this.data.autoApproveReadOnly; }
   get defaultAccess() { return this.data.defaultAccess; }
+  get commandRules() { return this.data.commandRules; }
+  get protectedPaths() { return this.data.protectedPaths; }
   get blockCritical() { return this.data.blockCritical; }
   get redactAudit() { return this.data.redactAudit; }
   get notifications() { return this.overrides.notifications ?? this.data.notifications; }
@@ -354,6 +361,8 @@ export class Config {
       projects: this.data.projects.map((p) => ({ ...p })),
       autoApproveReadOnly: this.data.autoApproveReadOnly,
       defaultAccess: this.data.defaultAccess,
+      commandRules: this.data.commandRules.map((rule) => ({ ...rule })),
+      protectedPaths: this.data.protectedPaths.slice(),
       blockCritical: this.data.blockCritical,
       redactAudit: this.data.redactAudit,
       notifications: this.data.notifications,
@@ -395,6 +404,14 @@ export class Config {
     }
     if (patch.defaultAccess !== undefined) {
       next.defaultAccess = normalizeDefaultAccess(patch.defaultAccess);
+      changed = true;
+    }
+    if (patch.commandRules !== undefined) {
+      next.commandRules = normalizeRules(patch.commandRules);
+      changed = true;
+    }
+    if (patch.protectedPaths !== undefined) {
+      next.protectedPaths = normalizeProtectedPaths(patch.protectedPaths);
       changed = true;
     }
     if (patch.blockCritical !== undefined) {

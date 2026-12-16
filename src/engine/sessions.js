@@ -140,6 +140,14 @@ export class SessionManager extends EventEmitter {
 
     const risk = analyzeCommand(command, runtime);
 
+    const policy = this.engine.policyCheck({ command });
+    if (policy.deny) {
+      this.audit.append({
+        event: 'session.denied', requestId, runtime, command, reason: 'rule', by: 'policy', rule: policy.deny, access,
+      });
+      return deny('rule', `Blocked by your rule "${policy.deny.pattern}". Change it in the control panel under Settings > Rules.`);
+    }
+
     // A terminal can always mutate the machine, so read-only mode refuses all
     // sessions regardless of the initial command.
     if (access === 'read') {
@@ -201,7 +209,7 @@ export class SessionManager extends EventEmitter {
       client: payload.client,
     });
 
-    if (access === 'full') {
+    if (access === 'full' && !policy.protectedHit) {
       this.audit.append({
         event: 'session.auto_approved',
         requestId,
@@ -222,6 +230,9 @@ export class SessionManager extends EventEmitter {
       };
     }
 
+    if (policy.protectedHit) {
+      payload.risk = { ...risk, reasons: [...(risk.reasons || []), `Touches protected path ${policy.protectedHit}`] };
+    }
     const made = this.engine.createApproval(payload);
     const completion = made.promise.then((decision) => {
       if (decision.decision !== 'approve') {

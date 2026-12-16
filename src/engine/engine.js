@@ -7,6 +7,7 @@ import { ApprovalManager } from './approvals.js';
 import { SessionManager } from './sessions.js';
 import { analyzeCommand } from './risk.js';
 import { isReadOnlyAllowed, normalizeAccess, READ_ONLY_MESSAGE } from './access.js';
+import { commandTouchesProtectedPath, evaluateCommandRules, pathIsProtected } from './rules.js';
 import { normalizeFetchSpec, runHttpFetch } from './http-fetch.js';
 import { randomId, hashValue } from '../util/id.js';
 import { assertInsideRoots, canonicalPath, expandPath } from '../util/paths.js';
@@ -208,6 +209,20 @@ export class ExecutionEngine extends EventEmitter {
     return true;
   }
 
+  /**
+   * Saved rules and protected paths for one action. Pure lookup: it decides
+   * nothing by itself, the callers below apply it in a fixed order.
+   */
+  policyCheck({ command = null, paths = [] } = {}) {
+    const verdict = command ? evaluateCommandRules(this.config.commandRules, command) : { verdict: null, rule: null };
+    let protectedHit = null;
+    if (command) protectedHit = commandTouchesProtectedPath(command, this.config.protectedPaths);
+    if (!protectedHit) {
+      protectedHit = paths.filter(Boolean).find((candidate) => pathIsProtected(candidate, this.config.protectedPaths)) || null;
+    }
+    return { deny: verdict.verdict === 'deny' ? verdict.rule : null, allow: verdict.verdict === 'allow' ? verdict.rule : null, protectedHit };
+  }
+
   async requestApproval(payload) {
     if (this.shuttingDown) {
       return { decision: 'deny', by: 'system', note: 'Service is shutting down', scope: 'once' };
@@ -218,12 +233,13 @@ export class ExecutionEngine extends EventEmitter {
     // Access modes apply to every action that asks for approval, not only to
     // commands: file changes and system actions follow the same rules.
     const access = normalizeAccess(payload.access, this.config.defaultAccess);
+    const policy = this.policyCheck({ paths: [payload.path, payload.targetPath] });
     if (access === 'read' && !isReadOnlyAllowed(payload.risk)) {
       // Read-only mode refuses anything that is not provably read-only before
       // it can reach an approval card.
       return { decision: 'deny', by: 'policy', note: READ_ONLY_MESSAGE, scope: 'once' };
     }
-    if (access === 'full') {
+    if (access === 'full' && !policy.protectedHit) {
       if (this.config.blockCritical && payload.risk?.level === 'critical') {
         return {
           decision: 'deny',
@@ -340,6 +356,24 @@ export class ExecutionEngine extends EventEmitter {
     const source = sanitizeSource(input.source);
     const risk = runtime === 'http' ? classifyHttpRisk(fetchSpec.method) : analyzeCommand(command, runtime);
 
+    // Your saved rules and protected paths come first: a deny rule beats every
+    // access mode, and a protected path always needs a human.
+    const policy = this.policyCheck({ command: runtime === 'http' ? null : command });
+    if (policy.deny) {
+      this.audit.append({
+        event: 'exec.denied', requestId, runtime, command, cwd, risk,
+        reason: 'rule', by: 'policy', rule: policy.deny, source, access,
+      });
+      return deny('rule', `Blocked by your rule "${policy.deny.pattern}". Change it in the control panel under Settings > Rules.`);
+    }
+    if (policy.protectedHit && access === 'read') {
+      this.audit.append({
+        event: 'exec.denied', requestId, runtime, command, cwd, risk,
+        reason: 'protected-path', by: 'policy', source, access,
+      });
+      return deny('protected-path', `This command touches ${policy.protectedHit}, a protected path. Switch to Ask mode to review it.`);
+    }
+
     // Read-only mode is an explicit request-level promise: anything that is
     // not provably read-only is refused before it can reach an approval card.
     if (access === 'read' && !isReadOnlyAllowed(risk)) {
@@ -438,7 +472,7 @@ export class ExecutionEngine extends EventEmitter {
       };
     }
 
-    if (access === 'full') {
+    if (access === 'full' && !policy.protectedHit) {
       this.audit.append({
         event: 'exec.auto_approved',
         requestId,
@@ -454,9 +488,11 @@ export class ExecutionEngine extends EventEmitter {
       };
     }
 
-    const allowedBySession = this.sessionAllowed(approvalPayload, hash);
-    const allowedByPolicy = this.config.autoApproveReadOnly && isReadOnlyAllowed(risk);
-    const needsApproval = !allowedBySession && !allowedByPolicy;
+    const allowedByRule = Boolean(policy.allow) && !policy.protectedHit;
+    const allowedBySession = !policy.protectedHit && this.sessionAllowed(approvalPayload, hash);
+    const allowedByPolicy = !policy.protectedHit && this.config.autoApproveReadOnly && isReadOnlyAllowed(risk);
+    const needsApproval = !allowedByRule && !allowedBySession && !allowedByPolicy;
+    if (policy.protectedHit) approvalPayload.risk = { ...risk, reasons: [...(risk.reasons || []), `Touches protected path ${policy.protectedHit}`] };
 
     if (needsApproval) {
       const made = this.createApproval({ ...approvalPayload, hash });
@@ -486,14 +522,16 @@ export class ExecutionEngine extends EventEmitter {
       };
     }
 
-    const approvedBy = allowedBySession ? 'session' : 'policy';
+    const approvedBy = allowedByRule ? 'rule' : allowedBySession ? 'session' : 'policy';
     this.audit.append({
       event: 'exec.auto_approved',
       requestId,
       runtime,
-      reason: allowedBySession
-        ? 'Exact command approved for this session'
-        : 'Read-only command approved by policy',
+      reason: allowedByRule
+        ? `Allowed by your rule "${policy.allow.pattern}"`
+        : allowedBySession
+          ? 'Exact command approved for this session'
+          : 'Read-only command approved by policy',
       risk,
       access,
     });
