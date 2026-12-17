@@ -20,9 +20,13 @@ This guide is served by the running service at
 - No administrator rights. The install is per-user under
   `%LOCALAPPDATA%\Programs\Arbiter` and `%USERPROFILE%\.arbiter`.
 
-> **Linux:** no installer is provided yet. Run from a checkout with
-> `node src/index.js`; see [LINUX.md](LINUX.md) for supported runtimes,
-> desktop limitations, and the CI-only test status.
+> **Linux:** use the one-command installer in the
+> [README quick start](../README.md#5-minute-quickstart); see
+> [LINUX.md](LINUX.md) for runtimes and desktop limitations.
+>
+> **No `.exe` in the GitHub release yet:** the installer EXE has to be built on
+> Windows (`npm run build:installer`). The reliable way to install today is
+> Option B below (`npm install` then `npm run install:user`).
 
 ## Workspace access on first run
 
