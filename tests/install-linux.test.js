@@ -136,3 +136,15 @@ test('install.sh (one-line bootstrap): downloads, installs, and cleans up its te
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('install.sh: ARBITER_NO_SYSTEMD forces XDG autostart and never leaves a half-enabled unit', { skip }, () => {
+  const { home, env } = sandboxHome();
+  try {
+    const result = sh(INSTALL, ['--allow-root', '--no-deps', '--no-start', '--startup'], { ...env, ARBITER_NO_SYSTEMD: '1' });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.ok(fs.existsSync(path.join(home, '.config', 'autostart', 'arbiter.desktop')), 'autostart entry written');
+    assert.ok(!fs.existsSync(path.join(home, '.config', 'systemd', 'user', 'arbiter.service')), 'no systemd unit');
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});

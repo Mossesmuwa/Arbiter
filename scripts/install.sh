@@ -191,42 +191,61 @@ systemd_quote() {
   printf '"%s"' "$v"
 }
 
+write_autostart() {
+  mkdir -p "$AUTOSTART_DIR"
+  {
+    printf '[Desktop Entry]\nType=Application\nName=Arbiter\n'
+    printf 'Comment=Arbiter local execution bridge\n'
+    printf 'Exec="%s" "%s" --background\n' "$NODE_BIN" "$PREFIX/src/index.js"
+    printf 'X-GNOME-Autostart-enabled=true\nTerminal=false\n'
+  } > "$AUTOSTART_FILE"
+  chmod 600 "$AUTOSTART_FILE"
+}
+
+# Write and enable the user unit. Returns non-zero (and leaves nothing behind)
+# if systemd refuses, so the caller can fall back to XDG autostart instead of
+# aborting a perfectly good install.
+enable_systemd_unit() {
+  mkdir -p "$UNIT_DIR"
+  {
+    printf '[Unit]\nDescription=Arbiter local execution bridge\nAfter=network-online.target\n\n'
+    printf '[Service]\nType=simple\n'
+    printf 'ExecStart=%s %s --background\n' "$(systemd_quote "$NODE_BIN")" "$(systemd_quote "$PREFIX/src/index.js")"
+    printf 'WorkingDirectory=%s\nRestart=on-failure\nRestartSec=3\n\n' "$(systemd_quote "$PREFIX")"
+    printf '[Install]\nWantedBy=default.target\n'
+  } > "$UNIT_FILE"
+  chmod 600 "$UNIT_FILE"
+  if systemctl --user daemon-reload \
+    && { if [ "$START_NOW" = 1 ]; then systemctl --user enable --now arbiter.service; else systemctl --user enable arbiter.service; fi; }; then
+    [ "$START_NOW" = 1 ] && STARTED=1
+    return 0
+  fi
+  rm -f "$UNIT_FILE"
+  return 1
+}
+
 STARTED=0
 if [ "$STARTUP" = 1 ]; then
-  if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ] && systemctl --user show-environment >/dev/null 2>&1; then
+  USE_SYSTEMD=0
+  # ARBITER_NO_SYSTEMD=1 forces XDG autostart (used by the tests, handy on odd setups).
+  if [ "${ARBITER_NO_SYSTEMD:-0}" != 1 ] && command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ] && systemctl --user show-environment >/dev/null 2>&1; then
+    USE_SYSTEMD=1
+  fi
+  if [ "$USE_SYSTEMD" = 1 ] && [ "$DRY_RUN" = 1 ]; then
     step "Enabling run-at-login (systemd user unit)"
-    if [ "$DRY_RUN" = 1 ]; then
-      say "${DIM}[dry-run]${RESET} write $UNIT_FILE and enable it"
-    else
-      mkdir -p "$UNIT_DIR"
-      {
-        printf '[Unit]\nDescription=Arbiter local execution bridge\nAfter=network-online.target\n\n'
-        printf '[Service]\nType=simple\n'
-        printf 'ExecStart=%s %s --background\n' "$(systemd_quote "$NODE_BIN")" "$(systemd_quote "$PREFIX/src/index.js")"
-        printf 'WorkingDirectory=%s\nRestart=on-failure\nRestartSec=3\n\n' "$(systemd_quote "$PREFIX")"
-        printf '[Install]\nWantedBy=default.target\n'
-      } > "$UNIT_FILE"
-      chmod 600 "$UNIT_FILE"
-      systemctl --user daemon-reload
-      if [ "$START_NOW" = 1 ]; then
-        systemctl --user enable --now arbiter.service && STARTED=1
-      else
-        systemctl --user enable arbiter.service
-      fi
+    say "${DIM}[dry-run]${RESET} write $UNIT_FILE and enable it"
+  elif [ "$USE_SYSTEMD" = 1 ]; then
+    step "Enabling run-at-login (systemd user unit)"
+    if ! enable_systemd_unit; then
+      warn "systemd would not enable the unit; falling back to XDG autostart"
+      write_autostart
     fi
   else
     step "Enabling run-at-login (XDG autostart; systemd user session not available)"
     if [ "$DRY_RUN" = 1 ]; then
       say "${DIM}[dry-run]${RESET} write $AUTOSTART_FILE"
     else
-      mkdir -p "$AUTOSTART_DIR"
-      {
-        printf '[Desktop Entry]\nType=Application\nName=Arbiter\n'
-        printf 'Comment=Arbiter local execution bridge\n'
-        printf 'Exec="%s" "%s" --background\n' "$NODE_BIN" "$PREFIX/src/index.js"
-        printf 'X-GNOME-Autostart-enabled=true\nTerminal=false\n'
-      } > "$AUTOSTART_FILE"
-      chmod 600 "$AUTOSTART_FILE"
+      write_autostart
     fi
   fi
 fi

@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -127,15 +128,42 @@ function samePath(a, b) {
 }
 
 /** True when `candidate` is a protected path or lives inside one. */
+/**
+ * Resolve symlinks and Windows 8.3 short names (`RUNNER~1`) for the part of the
+ * path that exists, keeping the rest as written. Without this a protected folder
+ * could be reached through a symlink or a short name and not be recognised.
+ */
+export function canonicalize(value) {
+  const resolved = path.resolve(value);
+  let current = resolved;
+  const tail = [];
+  for (;;) {
+    try {
+      const real = fs.realpathSync.native(current);
+      return tail.length ? path.join(real, ...tail.reverse()) : real;
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) return resolved;
+      tail.push(path.basename(current));
+      current = parent;
+    }
+  }
+}
+
+function isInside(target, base) {
+  if (samePath(target, base)) return true;
+  const prefix = base.endsWith(path.sep) ? base : base + path.sep;
+  return process.platform === 'win32' ? target.toLowerCase().startsWith(prefix.toLowerCase()) : target.startsWith(prefix);
+}
+
 export function pathIsProtected(candidate, protectedPaths, home = os.homedir()) {
   if (!candidate || !Array.isArray(protectedPaths) || protectedPaths.length === 0) return false;
-  const target = path.resolve(expandHome(candidate, home));
+  const rawTarget = path.resolve(expandHome(candidate, home));
+  const targets = [...new Set([rawTarget, canonicalize(rawTarget)])];
   for (const entry of protectedPaths) {
-    const base = path.resolve(expandHome(entry, home));
-    if (samePath(target, base)) return true;
-    const prefix = base.endsWith(path.sep) ? base : base + path.sep;
-    const comparable = process.platform === 'win32' ? target.toLowerCase() : target;
-    if (comparable.startsWith(process.platform === 'win32' ? prefix.toLowerCase() : prefix)) return true;
+    const rawBase = path.resolve(expandHome(entry, home));
+    const bases = [...new Set([rawBase, canonicalize(rawBase)])];
+    if (targets.some((target) => bases.some((base) => isInside(target, base)))) return true;
   }
   return false;
 }

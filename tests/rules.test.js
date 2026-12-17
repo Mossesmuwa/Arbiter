@@ -108,6 +108,21 @@ test('pathIsProtected covers the path itself and anything inside it', () => {
   assert.equal(pathIsProtected('~/.ssh', [], home), false);
 });
 
+test('pathIsProtected sees through symlinks to a protected folder', { skip: IS_WIN }, () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'arbiter-rules-link-'));
+  try {
+    const real = path.join(root, 'real-secrets');
+    const alias = path.join(root, 'innocent-looking');
+    fs.mkdirSync(real);
+    fs.symlinkSync(real, alias);
+    assert.equal(pathIsProtected(path.join(alias, 'key.pem'), [real], root), true, 'via the alias');
+    assert.equal(pathIsProtected(path.join(real, 'key.pem'), [alias], root), true, 'protecting the alias covers the real folder');
+    assert.equal(pathIsProtected(path.join(root, 'elsewhere', 'x'), [real], root), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('commandTouchesProtectedPath recognises each way of spelling the path', () => {
   const home = path.join(os.tmpdir(), 'fake-home');
   const list = ['~/.ssh'];
